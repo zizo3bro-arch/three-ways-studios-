@@ -70,8 +70,6 @@ function fakeOrder(overrides = {}) {
     applied_promo_code: null,
     loyalty_discount_amount: 0,
     loyalty_discount_percent: 0,
-    loyalty_free_reward_amount: 0,
-    loyalty_free_reward_product_name: null,
     loyalty_seq: null,
     total_amount: 2280,
     status: 'pending',

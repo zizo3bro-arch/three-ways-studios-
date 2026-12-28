@@ -11,7 +11,7 @@ import { studioDb, anon, productsQuery, rpc } from './studio-db.mjs';
 const MEMBER = { id: crypto.randomUUID(), email: 'amina@example.test', name: 'Amina Saleh' };
 
 async function fixtures() {
-  const db = await studioDb({ upgrade: true });
+  const db = await studioDb({ cycle: true });
   const staffId = crypto.randomUUID();
   await db.query(
     `insert into auth.users(id, email, raw_user_meta_data)
@@ -276,7 +276,7 @@ test('orders: status history records who changed what, notes are auditable and a
     p_reason: 'Two of the five pieces were unavailable',
   });
   assert.equal(Number(refund.refunded_total), 1000);
-  const orderTotal = 4900; // two tees; both were paid for in cash
+  const orderTotal = Number(receipt.total_amount);
   await asStaff('admin_record_refund', {
     p_order_id: receipt.order_id,
     p_amount: orderTotal - 1000,
@@ -333,6 +333,10 @@ test('customer profile for the console: real loyalty snapshot, read-only and sta
       'create_cod_order',
       order({ p_items: [{ variant_id: tee, quantity: 1 }] })
     );
+    await asStaff('admin_update_order_payment', {
+      p_order_id: receipt.order_id,
+      p_payment_status: 'confirmed',
+    });
     await asStaff('admin_update_order_status', {
       p_order_id: receipt.order_id,
       p_new_status: 'delivered',
@@ -344,31 +348,24 @@ test('customer profile for the console: real loyalty snapshot, read-only and sta
   assert.equal(profile.profile.full_name, 'Amina Saleh');
   assert.equal(profile.metrics.total_orders, 2);
   assert.equal(profile.metrics.delivered_orders, 2);
-  assert.equal(Number(profile.metrics.total_spend), 2 * 2525);
-  assert.equal(Number(profile.metrics.average_order_value), 2525);
+  const expectedSpend = (await db.query('select coalesce(sum(total_amount),0) as total from orders')).rows[0].total;
+  assert.equal(Number(profile.metrics.total_spend), Number(expectedSpend));
+  assert.equal(Number(profile.metrics.average_order_value), Number(expectedSpend) / 2);
   assert.equal(profile.loyalty.progress_in_cycle, 2);
   assert.equal(profile.loyalty.next_reward_type, 'percent_10');
   assert.equal(profile.loyalty.next_reward_available, true);
   assert.equal(profile.orders.length, 2);
 
   // The console can read the card but cannot rewrite progress.
-  const ledgerBefore = (await db.query('select count(*)::int n from loyalty_rewards')).rows[0].n;
-  assert.equal(ledgerBefore, 0);
-  const attempts = [
-    "insert into loyalty_rewards(auth_user_id, milestone_seq, reward_type, status) values ('" +
-      MEMBER.id +
-      "', 4, 'percent_20', 'redeemed')",
-  ];
-  for (const sql of attempts) {
-    await assert.rejects(
-      db.transaction(async (tx) => {
-        await tx.exec('set local role authenticated');
-        await tx.query("select set_config('request.jwt.claim.sub', $1, true)", [staffId]);
-        await tx.query(sql);
-      }),
-      /permission denied/
-    );
-  }
+  assert.equal((await db.query("select to_regclass('public.loyalty_rewards') as legacy")).rows[0].legacy, null);
+  await assert.rejects(
+    db.transaction(async (tx) => {
+      await tx.exec('set local role authenticated');
+      await tx.query("select set_config('request.jwt.claim.sub', $1, true)", [staffId]);
+      await tx.query('select * from loyalty_cycle_rewards');
+    }),
+    /permission denied/
+  );
 
   // A customer cannot call the staff RPC.
   await assert.rejects(
@@ -380,7 +377,7 @@ test('customer profile for the console: real loyalty snapshot, read-only and sta
 });
 
 test('site content: every new field has a safe default and social channels are ordered', async (t) => {
-  const db = await studioDb({ upgrade: true });
+  const db = await studioDb({ cycle: true });
   t.after(() => db.close());
 
   const row = (await db.query('select * from site_settings where id = $1', ['default'])).rows[0];
@@ -411,10 +408,9 @@ test('site content: every new field has a safe default and social channels are o
 });
 
 test('every RPC the console and storefront call exists in the database', async (t) => {
-  // The failure this guards against: the app ships a call to a server function
-  // that no migration ever created, so the panel dies with "Could not find the
-  // function … in the schema cache" while every build and unit test stays green.
-  const db = await studioDb({ upgrade: true });
+  // This is the current-schema contract check. Older migration suites deliberately
+  // remain in their isolated mode; the storefront also calls the 015 popup/payment RPCs.
+  const db = await studioDb({ cycle: true });
   t.after(() => db.close());
 
   const files = [];
@@ -449,14 +445,17 @@ test('every RPC the console and storefront call exists in the database', async (
   // is just as fatal as a missing function.
   const argumentChecks = [
     ['loyalty_program_preview', []],
-    ['admin_loyalty_program_history', ['p_limit']],
-    ['admin_update_loyalty_program', ['p_milestone_3_percent', 'p_milestone_4_percent', 'p_effective_from', 'p_reason']],
+    ['admin_confirm_order_payment', ['p_order_id']],
     ['admin_adjust_stock', ['p_variant_id', 'p_delta', 'p_reason', 'p_note']],
     ['admin_record_refund', ['p_order_id', 'p_amount', 'p_reason']],
     ['admin_add_order_note', ['p_order_id', 'p_body']],
     ['admin_order_activity', ['p_order_id']],
     ['admin_customer_profile', ['p_auth_user_id']],
     ['admin_list_stock_movements', ['p_limit', 'p_variant_id']],
+    ['activate_loyalty_membership', ['p_email']],
+    ['get_loyalty_membership_status', ['p_email']],
+    ['admin_update_order_payment', ['p_order_id', 'p_payment_status']],
+    ['track_order', ['p_order_reference', 'p_email']],
   ];
   for (const [name, expected] of argumentChecks) {
     const match = await db.query(
@@ -476,9 +475,10 @@ test('every RPC the console and storefront call exists in the database', async (
   // The preview must also answer for a signed-in reader, which is how PostgREST
   // reaches it: no required parameters, and a plain call returns the ladder.
   const preview = await db.query('select public.loyalty_program_preview() as p');
-  assert.equal(preview.rows[0].p.milestone_3_percent, 10);
-  assert.equal(preview.rows[0].p.milestone_4_percent, 20);
-  assert.equal(preview.rows[0].p.milestone_5_reward_type, 'free_pants');
   assert.equal(preview.rows[0].p.cycle_length, 5);
-  assert.equal(preview.rows[0].p.milestones.length, 5);
+  assert.equal(preview.rows[0].p.effective_from, null);
+  assert.deepEqual(
+    preview.rows[0].p.milestones.map((milestone) => milestone.percent),
+    [10, 5, 10, 20, 50]
+  );
 });

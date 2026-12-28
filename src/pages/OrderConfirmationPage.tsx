@@ -248,8 +248,9 @@ export function OrderConfirmationPage() {
             {(order.loyalty_discount_amount ?? 0) > 0 ? (
               <div className="flex items-baseline justify-between text-crimson-bright">
                 <dt>
-                  Milestone reward — order {order.loyalty_order_seq ?? ''} of your card (
-                  {order.loyalty_discount_percent ?? 10}% off)
+                  {order.loyalty_model === 'cycle'
+                    ? `Loyalty Card reward — position ${order.loyalty_order_in_cycle ?? ''} of your card (${order.loyalty_discount_percent ?? 0}% off)`
+                    : `Historical loyalty discount${order.loyalty_discount_percent ? ` (${order.loyalty_discount_percent}% off)` : ''}`}
                 </dt>
                 <dd>−{formatEGP(order.loyalty_discount_amount!)}</dd>
               </div>
@@ -258,17 +259,6 @@ export function OrderConfirmationPage() {
               <div className="flex items-baseline justify-between text-crimson-bright">
                 <dt>Email privilege (10%)</dt>
                 <dd>−{formatEGP(order.email_discount_amount)}</dd>
-              </div>
-            ) : null}
-            {(order.loyalty_free_reward_amount ?? 0) > 0 ? (
-              <div className="flex items-baseline justify-between text-crimson-bright">
-                <dt>
-                  Milestone reward — order {order.loyalty_order_seq ?? 5} of your card (one free pair)
-                  {order.loyalty_free_reward_product_name
-                    ? ` — ${order.loyalty_free_reward_product_name}`
-                    : ''}
-                </dt>
-                <dd>−{formatEGP(order.loyalty_free_reward_amount!)}</dd>
               </div>
             ) : null}
             {order.promo_discount_amount > 0 ? (

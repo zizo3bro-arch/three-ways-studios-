@@ -1,5 +1,7 @@
 -- For NEW installations only. Apply migrations/006_admin_hardening_safe.sql after this file.
 -- Existing installations: use migrations/007_cod_checkout.sql, not this setup script.
+-- New installations must finish the migration chain with 015_loyalty_card_cycle.sql;
+-- this base file intentionally contains no loyalty reward definitions.
 -- THREE WAYS STUDIOS — 001_schema.sql
 -- Complete relational PostgreSQL schema for women's streetwear pants e-commerce
 

@@ -58,11 +58,6 @@ export async function loadOrderForNotification(
       row.loyalty_discount_percent === null || row.loyalty_discount_percent === undefined
         ? 0
         : Number(row.loyalty_discount_percent) || 0,
-    loyalty_free_reward_amount: Number(row.loyalty_free_reward_amount) || 0,
-    loyalty_free_reward_product_name:
-      row.loyalty_free_reward_product_name === null || row.loyalty_free_reward_product_name === undefined
-        ? null
-        : String(row.loyalty_free_reward_product_name),
     loyalty_seq: row.loyalty_seq === null || row.loyalty_seq === undefined ? null : Number(row.loyalty_seq),
     promo_discount_amount: Number(row.promo_discount_amount) || 0,
     discount_total: Number(row.discount_total) || 0,

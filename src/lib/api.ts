@@ -5,6 +5,7 @@ import { resolveTrackingStage } from './orderTracking';
 import { supabase } from './supabase';
 import type {
   CustomerAccountOverview,
+  LoyaltyActivationResult,
   OrderConfirmationData,
   Product,
   QuoteResponse,
@@ -23,7 +24,7 @@ function message(error: unknown, fallback: string) {
 }
 
 /** Uses the authenticated customer session when signed in so PostgreSQL can
- * evaluate server-side loyalty discounts and free-product rewards via auth.uid(),
+ * evaluate server-side loyalty percentage rewards via auth.uid(),
  * while falling back cleanly to the anonymous client for guest checkout. */
 async function checkoutClient() {
   if (!supabase) return null;
@@ -223,11 +224,17 @@ export async function trackOrder(
           status: o.status,
           tracking: resolveTrackingStage(o.status, o.tracking),
           payment_method: o.payment_method,
+          payment_status: o.payment_status,
+          payment_collected_at: o.payment_collected_at,
           subtotal: o.subtotal,
           shipping_cost: o.shipping_cost,
           email_discount_amount: o.email_discount_amount,
+          loyalty_model: o.loyalty_model,
           loyalty_discount_amount: o.loyalty_discount_amount,
-          loyalty_free_reward_amount: o.loyalty_free_reward_amount,
+          loyalty_discount_percent: o.loyalty_discount_percent,
+          loyalty_reward_type: o.loyalty_reward_type,
+          loyalty_order_seq: o.loyalty_order_seq,
+          loyalty_order_in_cycle: o.loyalty_order_in_cycle,
           promo_discount_amount: o.promo_discount_amount,
           discount_total: o.discount_total,
           applied_promo_code: o.applied_promo_code,
@@ -285,6 +292,39 @@ export async function fetchCustomerAccountOverview(): Promise<{
   }
 }
 
+/** Activate the existing Loyalty Card through the authoritative public RPC.
+ * The popup uses this instead of writing a newsletter subscription or claiming
+ * success locally. The customer session, when present, is enforced by PostgreSQL.
+ */
+export async function activateLoyaltyMembership(
+  email: string
+): Promise<{ ok: boolean; result: LoyaltyActivationResult | null; message: string | null }> {
+  const normalized = email.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)) {
+    return { ok: false, result: null, message: 'Enter a valid email address.' };
+  }
+  const client = await checkoutClient();
+  if (!client) {
+    return { ok: false, result: null, message: OFFLINE };
+  }
+  try {
+    const { data, error } = await client.rpc('activate_loyalty_membership', {
+      p_email: normalized,
+    });
+    if (error) throw error;
+    if (!data || typeof data !== 'object' || !('membership_id' in data)) {
+      return {
+        ok: false,
+        result: null,
+        message: 'The studio could not confirm your membership. Please try again.',
+      };
+    }
+    return { ok: true, result: data as LoyaltyActivationResult, message: null };
+  } catch (e) {
+    return { ok: false, result: null, message: message(e, 'Card activation is unavailable.') };
+  }
+}
+
 export async function subscribeNewsletter(email: string) {
   const normalized = email.trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized))
@@ -308,7 +348,7 @@ export async function subscribeNewsletter(email: string) {
     return {
       ok: true,
       alreadySubscribed: false,
-      message: 'You’re on the list — your one-time 10% email discount is unlocked for checkout.',
+      message: 'You’re on the list. Your one-time 10% Email Discount is unlocked for checkout.',
     };
   } catch (e) {
     return {

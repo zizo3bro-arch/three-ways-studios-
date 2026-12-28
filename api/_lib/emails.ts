@@ -140,7 +140,6 @@ export function buildCustomerConfirmationEmailHtml(order: EmailOrder): { subject
       <table role="presentation" style="width:100%;border-collapse:collapse;margin-bottom:10px;">
         <tbody>${totalsTable(discountRows)}</tbody>
       </table>
-      ${order.loyalty_free_reward_product_name ? `<p style="font-size:13px;line-height:1.6;color:${BRAND.crimson};margin:10px 0 4px;"><em>${esc(order.loyalty_free_reward_product_name)}</em> is included as your loyalty reward.</p>` : ''}
       <p style="font-size:13px;line-height:1.7;margin:12px 0 8px;">Questions? Reply to this email — the studio team handles every customer.</p>
       <p style="font-size:12px;line-height:1.7;color:${BRAND.muted};margin:0 0 18px;">Subtotal: ${esc(subtotal)}. After discounts and shipping, your total is ${esc(money(order.total_amount))}.</p>
     `,

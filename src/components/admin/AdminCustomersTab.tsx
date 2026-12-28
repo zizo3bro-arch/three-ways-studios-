@@ -19,14 +19,15 @@ interface CustomerLoyalty {
   progress_in_cycle: number;
   cycle_number: number;
   next_reward_type: string | null;
+  next_reward_percent: number | null;
   next_reward_available: boolean;
-  free_pants_unlocked: boolean;
   rewards: Array<{
-    milestone_seq: number;
+    abs_seq: number;
+    cycle_position: number;
     reward_type: string;
     status: string;
     created_at: string;
-    redeemed_order_reference?: string | null;
+    order_reference?: string | null;
   }>;
 }
 
@@ -44,9 +45,10 @@ interface CustomerProfileSnapshot {
 }
 
 const REWARD_NAMES: Record<string, string> = {
+  percent_5: '5% off',
   percent_10: '10% off',
   percent_20: '20% off',
-  free_pants: 'One free pair of pants',
+  percent_50: '50% off',
 };
 
 interface AdminCustomersTabProps {
@@ -642,7 +644,7 @@ export function AdminCustomersTab({
                 {snapshot ? (
                   <p className="text-[10px] text-ink-faint">
                     Card {snapshot.loyalty.cycle_number} ·{' '}
-                    {snapshot.loyalty.qualifying_purchases} delivered all-time
+                    {snapshot.loyalty.qualifying_purchases} delivered + paid
                   </p>
                 ) : null}
               </div>
@@ -682,19 +684,15 @@ export function AdminCustomersTab({
                   </div>
 
                   <p className="mt-2 text-[12px] text-ink-soft">
-                    {snapshot.loyalty.free_pants_unlocked ? (
-                      <span className="inline-flex items-center gap-1 font-semibold text-crimson-deep">
-                        <Gift className="h-3.5 w-3.5" /> One free pair of pants is unlocked and waiting.
-                      </span>
-                    ) : snapshot.loyalty.next_reward_available && snapshot.loyalty.next_reward_type ? (
+                    {snapshot.loyalty.next_reward_available && snapshot.loyalty.next_reward_type ? (
                       <>
                         <strong className="text-ink">
                           {REWARD_NAMES[snapshot.loyalty.next_reward_type] ?? snapshot.loyalty.next_reward_type}
                         </strong>{' '}
-                        is unlocked for their next order.
+                        is unlocked for their next eligible order.
                       </>
                     ) : (
-                      'No reward waiting. The next delivered order starts the climb to 10%.'
+                      'The next reward is reserved for an order already in progress.'
                     )}
                   </p>
 
@@ -725,19 +723,17 @@ export function AdminCustomersTab({
                     </div>
                   </dl>
 
-                  {snapshot.loyalty.rewards.length ? (
+                  {(snapshot.loyalty.rewards ?? []).length ? (
                     <ul className="mt-3 space-y-1 border-t border-ink/10 pt-3 text-[11.5px]">
                       {snapshot.loyalty.rewards.map((reward) => (
-                        <li key={`${reward.milestone_seq}-${reward.created_at}`} className="flex flex-wrap justify-between gap-2">
+                        <li key={`${reward.abs_seq}-${reward.created_at}`} className="flex flex-wrap justify-between gap-2">
                           <span className="text-ink-soft">
-                            {REWARD_NAMES[reward.reward_type] ?? reward.reward_type} · stamp{' '}
-                            {reward.milestone_seq}
+                            {REWARD_NAMES[reward.reward_type] ?? reward.reward_type} · position{' '}
+                            {reward.cycle_position}
                           </span>
                           <span className="text-[10px] tracking-[0.1em] text-ink-faint uppercase">
                             {reward.status}
-                            {reward.redeemed_order_reference
-                              ? ` · ${reward.redeemed_order_reference}`
-                              : ''}
+                            {reward.order_reference ? ` · ${reward.order_reference}` : ''}
                           </span>
                         </li>
                       ))}
@@ -746,8 +742,8 @@ export function AdminCustomersTab({
 
                   <p className="mt-3 flex items-start gap-1.5 border-t border-ink/10 pt-3 text-[10.5px] leading-relaxed text-ink-faint">
                     <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                    Read only. Progress is earned by delivered orders and can only be corrected by an
-                    authorised adjustment with a written reason — never edited here.
+                    Read only. Progress advances only when the order is delivered and its COD payment
+                    is confirmed. The fixed cycle cannot be edited here.
                   </p>
                 </>
               ) : (

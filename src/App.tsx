@@ -7,6 +7,7 @@ import { SiteFooter } from './components/layout/SiteFooter';
 import { MobileMenu } from './components/layout/MobileMenu';
 import { SearchOverlay } from './components/overlays/SearchOverlay';
 import { AccountPanel } from './components/overlays/AccountPanel';
+import { LoyaltyPopup } from './components/loyalty/LoyaltyPopup';
 import { CartProvider } from './context/CartContext';
 import { CustomerAuthProvider } from './context/CustomerAuthContext';
 import { SiteSettingsProvider } from './context/SiteSettingsContext';
@@ -174,6 +175,7 @@ function StorefrontChrome({ children }: { children: React.ReactNode }) {
       <CartDrawer />
       <SearchOverlay />
       <AccountPanel />
+      <LoyaltyPopup />
       <MobileMenu />
       {quickViewSlug && (
         <Suspense fallback={null}>

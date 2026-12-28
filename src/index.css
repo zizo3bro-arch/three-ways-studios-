@@ -1977,7 +1977,7 @@
     letter-spacing: 0.02em;
     line-height: 1;
   }
-  /* The free pair is won but not yet spent: a slow, restrained pulse. */
+  /* The next available percentage reward gets a restrained pulse. */
   .lw-stamp.is-ready .lw-stamp-inner {
     box-shadow:
       inset 0 1px 2px rgb(255 255 255 / 0.9),
@@ -3284,4 +3284,307 @@ html.tws-scroll-locked body {
   .product-lightbox {
     display: none;
   }
+}
+
+/* ——— Approved Loyalty Card invitation ——— */
+.loyalty-popup-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 24px 16px;
+  background: rgb(23 19 15 / 0.52);
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
+  animation: loyalty-popup-fade 220ms ease-out both;
+}
+.loyalty-popup {
+  position: relative;
+  flex: none;
+  width: 88vw;
+  max-width: 560px;
+  margin-top: 38px;
+  border: 1px solid rgb(91 67 45 / 0.16);
+  border-radius: 26px;
+  background: #d9c7b1 var(--stock) repeat center / 410px auto;
+  box-shadow: 0 24px 70px rgb(23 19 15 / 0.28);
+  padding: 84px 25px 27px;
+  color: var(--color-ink);
+  text-align: center;
+}
+.loyalty-popup-close {
+  position: absolute;
+  z-index: 3;
+  top: 12px;
+  right: 12px;
+  display: grid;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #17130f;
+  padding: 0;
+}
+.loyalty-popup-close:hover,
+.loyalty-popup-close:focus-visible {
+  background: rgb(23 19 15 / 0.08);
+}
+.loyalty-popup-close svg {
+  width: 21px;
+  height: 21px;
+}
+.loyalty-popup-cards {
+  position: absolute;
+  z-index: 2;
+  top: -34px;
+  right: 0;
+  left: 0;
+  height: 94px;
+  pointer-events: none;
+}
+.loyalty-popup-card {
+  position: absolute;
+  display: block;
+  width: 44%;
+  height: auto;
+  border-radius: 9px;
+  object-fit: contain;
+  filter: drop-shadow(0 7px 7px rgb(23 19 15 / 0.28));
+}
+.loyalty-popup-card--script {
+  top: 0;
+  left: 8%;
+  transform: rotate(-11deg);
+}
+.loyalty-popup-card--rings {
+  top: 29px;
+  right: 7%;
+  transform: rotate(9deg);
+}
+.loyalty-popup-content {
+  position: relative;
+  z-index: 1;
+}
+.loyalty-popup h2 {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: clamp(29px, 8.2vw, 38px);
+  font-weight: 400;
+  letter-spacing: -0.035em;
+  line-height: 0.99;
+}
+.loyalty-popup-offer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 20px auto 18px;
+  color: #17130f;
+  font-size: 13px;
+  line-height: 1.35;
+}
+.loyalty-popup-offer > span:first-child,
+.loyalty-popup-offer > span:last-child {
+  width: 15px;
+  height: 1px;
+  flex: none;
+  background: #17130f;
+}
+.loyalty-popup-offer strong {
+  color: #8f111b;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.loyalty-popup-signup {
+  display: flex;
+  width: 100%;
+  min-height: 48px;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 999px;
+  background: #8f111b;
+  color: #f6f2ea;
+  padding: 12px 18px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.13em;
+  line-height: 1.2;
+  text-transform: uppercase;
+  transition: background-color 160ms ease, transform 160ms ease;
+}
+.loyalty-popup-signup:hover:not(:disabled) {
+  background: #790e16;
+  transform: translateY(-1px);
+}
+.loyalty-popup-signup:disabled {
+  opacity: 0.62;
+}
+.loyalty-popup-form {
+  display: grid;
+  gap: 10px;
+  text-align: left;
+}
+.loyalty-popup-form label {
+  color: #17130f;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.loyalty-popup-form input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  border: 1px solid rgb(23 19 15 / 0.42);
+  border-radius: 8px;
+  background: rgb(246 242 234 / 0.42);
+  color: #17130f;
+  padding: 12px 13px;
+  font: inherit;
+  font-size: 14px;
+}
+.loyalty-popup-form input:focus {
+  border-color: #8f111b;
+  outline: 2px solid rgb(143 17 27 / 0.18);
+  outline-offset: 1px;
+}
+.loyalty-popup-form .loyalty-popup-signup {
+  margin-top: 2px;
+}
+.loyalty-popup-message {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.loyalty-popup-message.is-error {
+  color: #790e16;
+}
+.loyalty-popup-success p {
+  margin: 0 0 18px;
+  color: #17130f;
+  font-size: 14px;
+  line-height: 1.5;
+}
+@keyframes loyalty-popup-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (min-width: 600px) {
+  .loyalty-popup-backdrop {
+    padding: 32px;
+  }
+  .loyalty-popup {
+    width: min(76vw, 520px);
+    margin-top: 58px;
+    border-radius: 30px;
+    padding: 108px 38px 36px;
+  }
+  .loyalty-popup-cards {
+    top: -54px;
+    height: 142px;
+  }
+  .loyalty-popup-card {
+    width: 45%;
+    border-radius: 12px;
+  }
+  .loyalty-popup-card--script {
+    left: 9%;
+    transform: rotate(-12deg);
+  }
+  .loyalty-popup-card--rings {
+    top: 43px;
+    right: 8%;
+    transform: rotate(10deg);
+  }
+  .loyalty-popup h2 {
+    font-size: clamp(36px, 5vw, 46px);
+  }
+  .loyalty-popup-offer {
+    gap: 11px;
+    margin-block: 25px 23px;
+    font-size: 16px;
+  }
+  .loyalty-popup-offer > span:first-child,
+  .loyalty-popup-offer > span:last-child {
+    width: 24px;
+  }
+  .loyalty-popup-signup {
+    min-height: 56px;
+    font-size: 14px;
+  }
+  .loyalty-popup-close {
+    top: 17px;
+    right: 17px;
+  }
+}
+
+@media (min-width: 1024px) {
+  .loyalty-popup {
+    width: 560px;
+    margin-top: 66px;
+    padding: 116px 44px 42px;
+  }
+  .loyalty-popup-cards {
+    top: -62px;
+    height: 158px;
+  }
+  .loyalty-popup-card--script {
+    left: 8%;
+  }
+  .loyalty-popup-card--rings {
+    top: 48px;
+    right: 7%;
+  }
+  .loyalty-popup h2 {
+    font-size: 48px;
+  }
+  .loyalty-popup-offer {
+    font-size: 18px;
+  }
+}
+
+@media (min-width: 1600px) {
+  .loyalty-popup {
+    width: 600px;
+  }
+  .loyalty-popup h2 {
+    font-size: 52px;
+  }
+}
+
+@media (max-height: 700px) {
+  .loyalty-popup-backdrop {
+    align-items: flex-start;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loyalty-popup-backdrop {
+    animation: none;
+  }
+  .loyalty-popup-signup {
+    transition: none;
+  }
+}
+
+.lw-next-reward {
+  margin: 12px 0 0;
+  color: var(--color-ink-soft);
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+.lw-next-reward strong {
+  color: var(--color-crimson-deep);
+  font-weight: 750;
+}
+.lw-next-reward span {
+  color: var(--color-ink-faint);
 }

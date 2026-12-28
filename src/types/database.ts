@@ -85,6 +85,8 @@ export interface Customer {
   updated_at: string;
 }
 
+export type LoyaltyModel = 'cycle' | 'legacy';
+
 export type OrderStatus =
   | 'pending'
   | 'confirmed'
@@ -92,7 +94,8 @@ export type OrderStatus =
   | 'ready'
   | 'shipped'
   | 'delivered'
-  | 'cancelled';
+  | 'cancelled'
+  | 'refused';
 
 export interface OrderTrackingStage {
   step: number;
@@ -132,15 +135,17 @@ export interface Order {
   delivery_address: string;
   order_notes: string;
   payment_method: 'COD';
+  payment_status?: 'pending' | 'unpaid' | 'confirmed' | 'collected' | 'paid' | 'refunded';
+  payment_collected_at?: string | null;
   subtotal: number;
   shipping_cost?: number;
   email_discount_amount: number;
+  loyalty_model?: LoyaltyModel | null;
   loyalty_discount_amount?: number;
   loyalty_discount_percent?: number;
-  loyalty_free_reward_amount?: number;
-  loyalty_free_reward_product_name?: string | null;
   loyalty_reward_type?: LoyaltyRewardType | null;
   loyalty_order_seq?: number | null;
+  loyalty_order_in_cycle?: number | null;
   promo_discount_amount: number;
   discount_total: number;
   applied_promo_code: string | null;
@@ -267,16 +272,13 @@ export interface QuoteResponse {
   loyalty_discount_amount?: number;
   loyalty_reward_type?: LoyaltyRewardType | null;
   loyalty_order_seq?: number | null;
+  loyalty_order_in_cycle?: number | null;
+  loyalty_membership_active?: boolean;
+  loyalty_completed_orders?: number;
+  loyalty_next_reward_available?: boolean;
+  loyalty_first_order_reward?: boolean;
   both_discounts_eligible?: boolean;
-  free_reward_available?: boolean;
-  free_reward_applied?: boolean;
-  free_reward_amount?: number;
-  free_reward_product_name?: string | null;
-  free_reward_variant_id?: string | null;
-  free_reward_seq?: number | null;
-  free_reward_source?: 'milestone' | null;
-  /** Always 0 under the strict same-order model; kept for wire compatibility. */
-  free_rewards_available?: number;
+  /** Historical wire field; new cycle quotes always return zero. */
   promo_code_applied: string | null;
   promo_discount_percent: number;
   promo_discount_amount: number;
@@ -296,15 +298,17 @@ export interface OrderConfirmationData {
   delivery_address: string;
   order_notes: string;
   payment_method: 'COD';
+  payment_status?: 'pending' | 'unpaid' | 'confirmed' | 'collected' | 'paid' | 'refunded';
+  payment_collected_at?: string | null;
   subtotal: number;
   shipping_cost?: number;
   email_discount_amount: number;
+  loyalty_model?: LoyaltyModel | null;
   loyalty_discount_amount?: number;
   loyalty_discount_percent?: number;
-  loyalty_free_reward_amount?: number;
-  loyalty_free_reward_product_name?: string | null;
   loyalty_reward_type?: LoyaltyRewardType | null;
   loyalty_order_seq?: number | null;
+  loyalty_order_in_cycle?: number | null;
   promo_discount_amount: number;
   discount_total: number;
   applied_promo_code: string | null;
@@ -321,15 +325,17 @@ export interface TrackedOrderData {
   status: OrderStatus;
   tracking: OrderTrackingStage;
   payment_method: 'COD';
+  payment_status?: 'pending' | 'unpaid' | 'confirmed' | 'collected' | 'paid' | 'refunded';
+  payment_collected_at?: string | null;
   subtotal: number;
   shipping_cost?: number;
   email_discount_amount: number;
+  loyalty_model?: LoyaltyModel | null;
   loyalty_discount_amount?: number;
   loyalty_discount_percent?: number;
-  loyalty_free_reward_amount?: number;
-  loyalty_free_reward_product_name?: string | null;
   loyalty_reward_type?: LoyaltyRewardType | null;
   loyalty_order_seq?: number | null;
+  loyalty_order_in_cycle?: number | null;
   promo_discount_amount: number;
   discount_total: number;
   applied_promo_code: string | null;
@@ -347,55 +353,50 @@ export interface CustomerOrderHistoryItem extends TrackedOrderData {
   is_cancelled: boolean;
 }
 
-export type LoyaltyRewardType = 'percent_10' | 'percent_20' | 'free_pants';
-export type LoyaltyRewardStatus = 'earned' | 'reserved' | 'redeemed' | 'void';
+export type LoyaltyRewardType = 'percent_5' | 'percent_10' | 'percent_20' | 'percent_50';
 
-/** A reward attached to (or waiting for) one of this customer's own orders. */
+export interface LoyaltyActivationResult {
+  activated: boolean;
+  already_active: boolean;
+  email: string;
+  membership_id: string;
+  first_order_reward_percent: number;
+  first_order_reward_unlocked: boolean;
+  completed_orders: number;
+  next_position: number;
+  next_position_percent: number;
+  next_reward_available: boolean;
+}
+
+export type LoyaltyRewardStatus = 'reserved' | 'redeemed' | 'released';
+
+/** One percentage-reward reservation or completion in the cycle ledger. */
 export interface LoyaltyReward {
   id: string;
   reward_type: LoyaltyRewardType;
   label: string | null;
-  status: 'available' | 'reserved' | 'redeemed';
-  milestone_seq: number;
-  cycle_number: number;
-  milestone_order_in_cycle: number;
+  status: LoyaltyRewardStatus;
+  abs_seq: number;
+  cycle_position: number;
+  percent: number;
   order_reference: string | null;
   order_status: OrderStatus | null;
+  payment_status?: Order['payment_status'];
   discount_amount: number;
-  free_product_name: string | null;
-  applied_at: string;
+  created_at: string;
 }
 
-export interface LoyaltyRedemption {
-  id: string;
-  reward_type: LoyaltyRewardType;
-  label: string | null;
-  milestone_seq: number;
-  order_reference: string | null;
-  redeemed_at: string;
-  discount_amount: number;
-  free_product_name: string | null;
-}
-
-/** The reward waiting for the customer's next order ("unlocked by delivery"). */
+/** The server-derived reward waiting for the next eligible order. */
 export interface LoyaltyNextReward {
   reward_type: LoyaltyRewardType | null;
   label: string | null;
-  /** Position inside the current 1-5 card. */
   target_order: number;
-  /** Absolute milestone sequence, kept for cross-referencing. */
-  target_seq?: number;
+  target_seq?: number | null;
   orders_remaining: number;
-  /**
-   * True when this reward is unlocked and still unspent. False means an
-   * undelivered order already holds it, so the next checkout is regular.
-   */
   available?: boolean;
-  /** Percentage configured for this milestone (10 by default). */
   percent?: number | null;
 }
 
-/** One row of the configured five-order programme. */
 export interface LoyaltyProgramMilestone {
   slot: number;
   reward_type: LoyaltyRewardType | null;
@@ -406,23 +407,14 @@ export interface LoyaltyProgramMilestone {
 export interface LoyaltyProgram {
   cycle_length: number;
   milestones: LoyaltyProgramMilestone[];
-  milestone_3_percent: number;
-  milestone_4_percent: number;
-  milestone_5_reward_type: 'free_pants';
   effective_from: string | null;
-  pending_change: {
-    milestone_3_percent: number;
-    milestone_4_percent: number;
-    effective_from: string;
-  } | null;
 }
 
 export type LoyaltyMilestoneState =
   | 'upcoming'
   | 'next'
   | 'completed'
-  | 'applied'
-  | 'rewarded'
+  | 'reserved'
   | 'available';
 
 export interface LoyaltyMilestone {
@@ -433,7 +425,6 @@ export interface LoyaltyMilestone {
   state: LoyaltyMilestoneState;
   order_reference: string | null;
   discount_amount: number;
-  free_product_name: string | null;
 }
 
 export interface CustomerAccountOverview {
@@ -456,22 +447,12 @@ export interface CustomerAccountOverview {
     qualifying_purchases: number;
     progress_in_cycle: number;
     purchases_remaining: number;
-    earned_rewards: number;
-    redeemed_rewards: number;
-    /** Free pairs of pants available to redeem (one reward = exactly one pair). */
-    available_rewards: number;
-    available_free_pants: number;
-    available_percent_rewards: number;
-    free_product_unlocked: boolean;
-    /** Always null: the fifth-order reward never expires. */
-    free_reward_expires_at?: string | null;
     in_flight_purchases: number;
     next_order_seq: number | null;
     next_order_in_cycle: number | null;
     next_reward: LoyaltyNextReward | null;
     milestones: LoyaltyMilestone[];
     rewards: LoyaltyReward[];
-    redemption_history: LoyaltyRedemption[];
   };
   discounts: {
     loyalty_target_purchases: number;

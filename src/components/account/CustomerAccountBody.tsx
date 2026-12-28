@@ -7,7 +7,6 @@ import {
   ChevronDown,
   Eye,
   EyeOff,
-  Gift,
   Heart,
   LogOut,
   PackageSearch,
@@ -41,26 +40,12 @@ type AuthMode = 'register' | 'signin';
 
 /** The merchant's fixed five-order ladder, used for plain-language copy. */
 const LADDER: Array<{ order: number; label: string; reward: string }> = [
-  { order: 1, label: 'Order 1', reward: 'Regular price' },
-  { order: 2, label: 'Order 2', reward: 'Regular price' },
+  { order: 1, label: 'Order 1', reward: '10% off' },
+  { order: 2, label: 'Order 2', reward: '5% off' },
   { order: 3, label: 'Order 3', reward: '10% off' },
   { order: 4, label: 'Order 4', reward: '20% off' },
-  { order: 5, label: 'Order 5', reward: 'One pair free' },
+  { order: 5, label: 'Order 5', reward: '50% off' },
 ];
-
-/** What the *next* order earns, given the delivered count of the open cycle. */
-function unlockedFromProgress(progress: number): LoyaltyRewardType | null {
-  if (progress === 2) return 'percent_10';
-  if (progress === 3) return 'percent_20';
-  if (progress === 4) return 'free_pants';
-  return null;
-}
-
-const REWARD_COPY: Record<LoyaltyRewardType, string> = {
-  percent_10: '10% off',
-  percent_20: '20% off',
-  free_pants: 'one pair of pants free',
-};
 
 interface CustomerAccountBodyProps {
   mode: 'panel' | 'page';
@@ -75,7 +60,7 @@ export function CustomerAccountBody({
 }: CustomerAccountBodyProps) {
   const loyaltyNote = useContentBlock(
     'account.loyalty_note',
-    'Every delivered order stamps a circle. Rewards unlock on the next order.'
+    'Only delivered orders with confirmed payment count. Your next whole-order discount is shown below.'
   );
   const noOrdersCopy = useContentBlock('account.orders_empty', 'No orders yet.');
   const { subtotal, itemCount, openDrawer } = useCart();
@@ -97,16 +82,14 @@ export function CustomerAccountBody({
   const [showPassword, setShowPassword] = useState(false);
   const [authPending, setAuthPending] = useState(false);
   const [authFeedback, setAuthFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [discountPending, setDiscountPending] = useState(false);
+  const [discountNotice, setDiscountNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   const [overview, setOverview] = useState<CustomerAccountOverview | null>(null);
   const [overviewLoading, setOverviewLoading] = useState(false);
   const [overviewError, setOverviewError] = useState<string | null>(null);
   const [overviewEmpty, setOverviewEmpty] = useState(false);
   const overviewRequest = useRef(0);
-
-  const [discountEmail, setDiscountEmail] = useState('');
-  const [discountPending, setDiscountPending] = useState(false);
-  const [discountNotice, setDiscountNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   const [reference, setReference] = useState('');
   const [email, setEmail] = useState('');
@@ -159,8 +142,8 @@ export function CustomerAccountBody({
     }
   }, [active, customer, loadOverview]);
 
-  // Loyalty progress is stamped by staff on delivery, which can happen while the
-  // customer is looking at this page. Refresh on return-to-tab, on window focus
+  // Loyalty progress advances after delivery and payment confirmation, which can
+  // happen while the customer is looking at this page. Refresh on return-to-tab, on window focus
   // and on a slow poll so an open card updates without a manual reload.
   useEffect(() => {
     if (!active || !customer) return;
@@ -197,7 +180,6 @@ export function CustomerAccountBody({
   useEffect(() => {
     if (customer?.email) {
       setEmail((prev) => prev || customer.email);
-      setDiscountEmail((prev) => prev || customer.email);
     }
   }, [customer?.email]);
 
@@ -253,28 +235,29 @@ export function CustomerAccountBody({
     }
   };
 
+
   const handleEmailDiscountSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (discountPending) return;
     setDiscountNotice(null);
-    const targetEmail = (customer?.email || discountEmail).trim().toLowerCase();
+    const targetEmail = customer?.email.trim().toLowerCase() ?? '';
     if (!targetEmail) {
       setDiscountNotice({ ok: false, text: 'Enter a valid email address.' });
       return;
     }
     setDiscountPending(true);
-    const res = await subscribeNewsletter(targetEmail);
+    const result = await subscribeNewsletter(targetEmail);
     setDiscountPending(false);
-    if (!res.ok) {
-      setDiscountNotice({ ok: false, text: res.message });
+    if (!result.ok) {
+      setDiscountNotice({ ok: false, text: result.message });
       return;
     }
-    if (customer) await loadOverview();
+    await loadOverview();
     setDiscountNotice({
       ok: true,
-      text: res.alreadySubscribed
-        ? 'Email verified on the studio list. If unused, your 10% discount applies automatically at checkout.'
-        : '10% email discount unlocked. Use this email at checkout to apply it.',
+      text: result.alreadySubscribed
+        ? 'Email confirmed on the studio list. If unused, your Email Discount applies at checkout.'
+        : 'Email Discount unlocked. It does not stack with a Loyalty Card reward.',
     });
   };
 
@@ -308,25 +291,24 @@ export function CustomerAccountBody({
   const orders = overview?.orders ?? [];
   const memberSince = overview?.profile.created_at || customer?.createdAt || null;
 
-  // Progress is the count of DELIVERED qualifying orders in the open cycle.
-  // The server wraps it to 0 when the fifth delivered order closes the card and
-  // starts a new cycle, so this is never a local counter.
+  // The server supplies both the completed count and the reward for the next
+  // eligible order. Never infer a reward from a local completed-order counter.
   const progress = loyalty?.progress_in_cycle ?? 0;
-  // The reward waiting for the next order. `available: false` means it is
-  // already attached to an order that has not been delivered yet.
-  const nextRewardType = loyalty?.next_reward?.reward_type ?? null;
-  const nextRewardAvailable = loyalty?.next_reward?.available !== false;
-  const unlocked = (progress >= 2 && nextRewardAvailable ? nextRewardType : null) as
-    | LoyaltyRewardType
-    | null;
-  const effectiveUnlocked = unlocked ?? unlockedFromProgress(progress);
-  const freePantsReady = effectiveUnlocked === 'free_pants';
-  const ordersToNext = loyalty?.purchases_remaining ?? 5 - progress;
-  const remainingCopy = freePantsReady
-    ? 'Your free pair is unlocked — add pants to your next order.'
-    : ordersToNext === 1
-      ? `1 more delivered order unlocks ${effectiveUnlocked ? REWARD_COPY[effectiveUnlocked] : 'your next reward'}.`
-      : `${ordersToNext} more delivered orders until your next reward.`;
+  const nextReward = loyalty?.next_reward ?? null;
+  const nextRewardType = nextReward?.reward_type ?? null;
+  const nextRewardAvailable = nextReward?.available === true;
+  const nextPercent = nextReward?.percent ?? null;
+  const nextOrderInCycle = loyalty?.next_order_in_cycle ?? null;
+  const hasLoyaltyCard = Boolean(loyalty && (
+    loyalty.next_order_seq != null
+    || (loyalty.rewards?.length ?? 0) > 0
+    || (loyalty.completed_purchases ?? 0) > 0
+  ));
+  const remainingCopy = !hasLoyaltyCard
+    ? 'Activate your loyalty card to start earning rewards.'
+    : nextRewardAvailable && nextPercent
+      ? `${5 - progress} ${5 - progress === 1 ? 'purchase' : 'purchases'} remaining in this cycle · Next eligible order: ${nextPercent}% off${nextOrderInCycle ? ` · order ${nextOrderInCycle} of 5` : ''}.`
+      : 'Your next reward is reserved for an order already in progress.';
 
   return (
     <div className={mode === 'page' ? 'acct-body' : 'acct-body acct-body--panel'}>
@@ -342,8 +324,7 @@ export function CustomerAccountBody({
               Sign in to see your rewards card.
             </h2>
             <p className="acct-lede">
-              Five delivered orders complete a card. Order 3 takes 10% off, order 4 takes 20% off,
-              and order 5 makes exactly one pair of pants free.
+              Your card repeats 10% / 5% / 10% / 20% / 50% off whole orders. Only delivered orders with confirmed payment count.
             </p>
           </div>
 
@@ -526,11 +507,11 @@ export function CustomerAccountBody({
                 Your rewards card
               </p>
               <h3 className="lw-hero-title">
-                {freePantsReady
-                  ? 'Your free pair is unlocked'
-                  : progress === 0
-                    ? 'Your card is ready'
-                    : `${ordersToNext} ${ordersToNext === 1 ? 'order' : 'orders'} to your next reward`}
+                {nextRewardAvailable && nextPercent
+                  ? `Next order: ${nextPercent}% off`
+                  : hasLoyaltyCard
+                    ? 'Your next reward is in progress'
+                    : 'Your card is ready'}
               </h3>
             </div>
 
@@ -539,100 +520,50 @@ export function CustomerAccountBody({
               memberName={displayName}
               email={customer.email}
               progress={progress}
-              unlocked={freePantsReady ? 'free_pants' : null}
-              unlockedPercent={
-                effectiveUnlocked === 'percent_10'
-                  ? 10
-                  : effectiveUnlocked === 'percent_20'
-                    ? 20
-                    : null
-              }
+              unlocked={nextRewardType as LoyaltyRewardType | null}
+              unlockedPercent={nextPercent}
               pending={overviewLoading && !overview}
             />
 
-            {/* The count and the next reward, in one line each. */}
             <p className="acct-note text-center" data-testid="loyalty-how-it-works">
               {loyaltyNote}
             </p>
 
             <div className="acct-loyalty-readout">
               <p className="acct-progress-line" data-testid="loyalty-progress-line">
-                <strong>
-                  {progress}/5
-                </strong>
-                <span>delivered orders on this card</span>
+                <strong>{progress}/5</strong>
+                <span>delivered + paid orders on this card</span>
               </p>
               <p className="acct-next-line" data-testid="loyalty-remaining-copy">
-                {overviewLoading && !overview ? (
-                  'Checking your orders…'
-                ) : effectiveUnlocked ? (
-                  <>
-                    <Gift className="inline h-3.5 w-3.5 align-[-2px] text-crimson" strokeWidth={1.8} />{' '}
-                    <strong>{REWARD_COPY[effectiveUnlocked]}</strong>{' '}
-                    {freePantsReady ? 'is unlocked for your next order' : 'is unlocked for your next order'}
-                  </>
-                ) : (
-                  remainingCopy
-                )}
+                {overviewLoading && !overview ? 'Checking your next eligible order…' : remainingCopy}
               </p>
             </div>
 
             {!overview && !overviewLoading ? (
-              <p
-                className="acct-note text-center"
-                role={overviewError ? 'alert' : 'status'}
-                data-testid="loyalty-card-status"
-              >
+              <p className="acct-note text-center" role={overviewError ? 'alert' : 'status'} data-testid="loyalty-card-status">
                 {overviewError
                   ? `${overviewError} `
                   : overviewEmpty
-                    ? 'Your card is ready — delivered orders will appear here.'
+                    ? 'Your card is ready — delivered and paid orders will appear here.'
                     : 'Loyalty progress is temporarily unavailable.'}
                 {overviewError ? (
-                  <button type="button" onClick={() => void loadOverview()} className="text-action">
-                    Retry
-                  </button>
+                  <button type="button" onClick={() => void loadOverview()} className="text-action">Retry</button>
                 ) : null}
               </p>
-            ) : null}
-
-            {freePantsReady ? (
-              <div className="lw-unlocked" data-testid="loyalty-unlocked-banner">
-                <p>
-                  <strong>Unlocked · never expires</strong>
-                  One pair of pants is free on your next order. Orders without pants are charged
-                  normally and never use it up.
-                </p>
-                <Link to={itemCount > 0 ? '/checkout' : '/shop'} onClick={onNavigate}>
-                  {itemCount > 0 ? 'Use it at checkout' : 'Choose your pants'}
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </Link>
-              </div>
             ) : null}
 
             <ol className="acct-ladder" aria-label="Loyalty milestones">
               {LADDER.map((step) => {
                 const done = step.order <= progress;
-                const isNext = step.order === progress + 1;
-                const unlockedHere =
-                  isNext &&
-                  effectiveUnlocked !== null &&
-                  step.order ===
-                    (effectiveUnlocked === 'percent_10'
-                      ? 3
-                      : effectiveUnlocked === 'percent_20'
-                        ? 4
-                        : 5);
+                const isNext = hasLoyaltyCard && step.order === progress + 1;
                 return (
                   <li
                     key={step.order}
-                    className={done ? 'is-done' : unlockedHere ? 'is-unlocked' : isNext ? 'is-next' : ''}
+                    className={done ? 'is-done' : isNext && nextRewardAvailable ? 'is-unlocked' : isNext ? 'is-next' : ''}
                     data-testid={`loyalty-step-${step.order}`}
-                    data-state={done ? 'complete' : unlockedHere ? 'unlocked' : isNext ? 'next' : 'upcoming'}
+                    data-state={done ? 'complete' : isNext && nextRewardAvailable ? 'unlocked' : isNext ? 'next' : 'upcoming'}
                   >
-                    <span className="acct-ladder-num">
-                      {done ? <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={2.4} /> : step.order}
-                    </span>
+                    <span className="acct-ladder-num">{done ? <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={2.4} /> : step.order}</span>
                     <span className="acct-ladder-reward">{step.reward}</span>
                   </li>
                 );
@@ -646,7 +577,7 @@ export function CustomerAccountBody({
               <h3 className="tws-eyebrow text-ink-soft">My orders</h3>
               <span className="acct-count">
                 {orders.length} {orders.length === 1 ? 'order' : 'orders'} · {completedCount}{' '}
-                delivered
+                delivered + paid
               </span>
             </div>
 
@@ -713,29 +644,44 @@ export function CustomerAccountBody({
               </div>
             </dl>
 
-            {/* The one-time email discount, kept as a single row. */}
+            <div className="acct-email-discount">
+              <div>
+                <p className="acct-email-title">Loyalty Card discount</p>
+                <p className="acct-email-copy">
+                  {!hasLoyaltyCard
+                    ? 'Activate your loyalty card to start earning rewards.'
+                    : nextRewardAvailable && nextPercent
+                      ? `${nextPercent}% off your next eligible whole order. One card reward per order; rewards never stack.`
+                      : 'Your next card reward is reserved for an order already in progress.'}
+                </p>
+              </div>
+              <span className="acct-email-state">
+                {!hasLoyaltyCard ? 'Not activated' : nextRewardAvailable ? 'Next reward ready' : 'In progress'}
+              </span>
+            </div>
+
             <div className="acct-email-discount">
               <div>
                 <p className="acct-email-title">
                   <Percent className="inline h-3.5 w-3.5 align-[-2px] text-crimson" strokeWidth={2} />{' '}
-                  10% email discount
+                  10% Email Discount
                 </p>
                 <p className="acct-email-copy">
                   {discounts?.email_discount_eligible
-                    ? 'Ready — applied automatically at checkout.'
+                    ? 'Ready — applied automatically at checkout when no card reward applies.'
                     : discounts?.email_discount_used
                       ? 'Already used on a previous order.'
-                      : 'Submit your email to unlock a one-time 10% off. It does not stack with a loyalty reward.'}
+                      : 'Submit your email for a separate one-time discount. It never stacks with the Loyalty Card.'}
                 </p>
               </div>
               {discounts?.email_discount_eligible || discounts?.email_discount_used ? (
                 <span className="acct-email-state">
-                  {discounts?.email_discount_eligible ? 'Eligible' : 'Redeemed'}
+                  {discounts.email_discount_eligible ? 'Eligible' : 'Redeemed'}
                 </span>
               ) : (
                 <form onSubmit={handleEmailDiscountSubmit} className="acct-email-form">
                   <label htmlFor={`tws-discount-email-${mode}`} className="sr-only">
-                    Email for 10% discount
+                    Email for Email Discount
                   </label>
                   <input
                     id={`tws-discount-email-${mode}`}

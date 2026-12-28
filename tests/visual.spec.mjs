@@ -5,7 +5,7 @@
  * screenshots show real server-derived loyalty state — not fixtures baked into
  * the UI.
  *
- * Output: docs/screenshots-account/*.png (committed) and .verify/*.png.
+ * Output: .verify/*.png (ignored local visual evidence).
  */
 import { test, expect } from '@playwright/test';
 import { studioDb, productsQuery, rpc } from './studio-db.mjs';
@@ -17,7 +17,7 @@ let db;
 let variantId;
 
 async function seed() {
-  const database = await studioDb({ upgrade: true });
+  const database = await studioDb({ cycle: true });
   await database.query(`insert into auth.users(id, email, raw_user_meta_data) values ($1,$2,$3::jsonb)`, [
     MEMBER.id,
     MEMBER.email,
@@ -124,11 +124,13 @@ async function placeOrder(database, quantity = 1) {
 }
 
 async function deliver(database, orderId) {
+  // Read the staff identity before switching to the restricted role; RLS must
+  // not be bypassed merely to discover which admin should perform the update.
+  const staffId = (await database.query('select id from admin_users limit 1')).rows[0].id;
   await database.transaction(async (tx) => {
     await tx.exec('set local role authenticated');
-    await tx.query("select set_config('request.jwt.claim.sub', $1, true)", [
-      (await tx.query("select id from admin_users limit 1")).rows[0].id,
-    ]);
+    await tx.query("select set_config('request.jwt.claim.sub', $1, true)", [staffId]);
+    await tx.query('select public.admin_update_order_payment($1,$2)', [orderId, 'confirmed']);
     await tx.query('select public.admin_update_order_status($1,$2)', [orderId, 'delivered']);
   });
 }
@@ -160,7 +162,7 @@ test('account page: the supplied card, the flip, and 2/5 → 3/5 → 4/5 progres
   const page = await context.newPage();
   await transport(page, db);
 
-  // Two delivered orders → 2/5 with the 10% unlocked for the next order.
+  // Two delivered + paid orders → 2/5 with the third-position 10% next.
   const first = await placeOrder(db);
   await deliver(db, first.order_id);
   const second = await placeOrder(db);
@@ -177,26 +179,26 @@ test('account page: the supplied card, the flip, and 2/5 → 3/5 → 4/5 progres
   await expect(card).toHaveAttribute('data-side', 'front', { timeout: 6000 });
   await page.screenshot({ path: '.verify/account-card-front.png', fullPage: false });
 
-  await page.screenshot({ path: 'docs/screenshots-account/01-account-desktop.png', fullPage: true });
-
-  // 3/5 — the 20% is unlocked.
+  await page.screenshot({ path: '.verify/account-desktop.png', fullPage: true });
+  // 3/5 — the fourth-position 20% is next.
   const third = await placeOrder(db);
   await deliver(db, third.order_id);
   await page.reload();
   await expect(page.getByTestId('loyalty-progress-line')).toContainText('3/5');
   await expect(page.getByTestId('loyalty-remaining-copy')).toContainText('20% off');
-  await page.screenshot({ path: 'docs/screenshots-account/02-account-3-of-5.png', fullPage: true });
+  await expect(page.getByTestId('loyalty-card-3d')).toHaveAttribute('data-side', 'front', { timeout: 6000 });
+  await page.screenshot({ path: '.verify/account-3-of-5.png', fullPage: true });
 
-  // 4/5 — the free pair is unlocked immediately after the fourth delivery.
+  // 4/5 — the fifth-position 50% reward is next.
   const fourth = await placeOrder(db);
   await deliver(db, fourth.order_id);
   await page.reload();
   await expect(page.getByTestId('loyalty-progress-line')).toContainText('4/5');
-  await expect(page.getByTestId('loyalty-unlocked-banner')).toBeVisible();
-  await expect(page.getByTestId('loyalty-unlocked-banner')).toContainText('never expires');
-  // Circle five is the reward, not another checkmark.
+  await expect(page.getByTestId('loyalty-remaining-copy')).toContainText('50% off');
+  // Circle five shows the next 50% reward, not another checkmark.
   await expect(page.getByTestId('loyalty-circle-5')).toHaveClass(/is-ready/);
-  await page.screenshot({ path: 'docs/screenshots-account/03-account-4-of-5.png', fullPage: true });
+  await expect(page.getByTestId('loyalty-card-3d')).toHaveAttribute('data-side', 'front', { timeout: 6000 });
+  await page.screenshot({ path: '.verify/account-4-of-5.png', fullPage: true });
   await page.screenshot({ path: '.verify/account-4-of-5-card.png' });
 
   // Tapping flips it back and forth on demand.
@@ -228,7 +230,7 @@ test('account page on mobile', async ({ browser }) => {
   await expect(page.getByTestId('loyalty-card-3d')).toHaveAttribute('data-side', 'front', {
     timeout: 6000,
   });
-  await page.screenshot({ path: 'docs/screenshots-account/04-account-mobile.png', fullPage: true });
+  await page.screenshot({ path: '.verify/account-mobile.png', fullPage: true });
   await page.screenshot({ path: '.verify/account-mobile-card.png' });
 
   // The flip works with a tap on touch too.
@@ -250,7 +252,7 @@ test('mobile homepage: hero height and garment plate size', async ({ browser }) 
   await transport(page, db);
   await page.goto('/');
   await expect(page.locator('.product-grid')).toBeVisible();
-  await page.screenshot({ path: 'docs/screenshots-account/05-home-mobile.png', fullPage: false });
+  await page.screenshot({ path: '.verify/home-mobile.png', fullPage: false });
   await page.screenshot({ path: '.verify/home-mobile-full.png', fullPage: true });
 
   const hero = await page.locator('.campaign').boundingBox();
