@@ -29,9 +29,11 @@ const STATUS_LABELS: Record<string, string> = {
   pending: 'Pending',
   confirmed: 'Confirmed',
   processing: 'Processing',
+  ready: 'Ready / Not Shipped',
   shipped: 'Shipped',
   delivered: 'Delivered',
   cancelled: 'Cancelled',
+  refused: 'Refused',
 };
 
 function downloadCsv(filename: string, rows: string[][]) {
@@ -204,6 +206,31 @@ export function AdminOrdersTab({ orders, onRefresh }: AdminOrdersTabProps) {
     }
   };
 
+  const handlePaymentConfirm = async (orderId: string) => {
+    if (!supabase) return;
+    setUpdatingId(orderId);
+    setStatusError(null);
+    try {
+      await rpc('admin_update_order_payment', {
+        p_order_id: orderId,
+        p_payment_status: 'confirmed',
+      });
+      await onRefresh();
+      if (selectedOrder?.id === orderId) {
+        setSelectedOrder((prev) => prev ? {
+          ...prev,
+          payment_status: 'confirmed',
+          payment_collected_at: prev.payment_collected_at ?? new Date().toISOString(),
+        } : null);
+      }
+      await loadActivity(orderId);
+    } catch (paymentError) {
+      setStatusError(paymentError instanceof Error ? paymentError.message : 'Payment could not be confirmed.');
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
   const addNote = async () => {
     if (!selectedOrder || !noteDraft.trim()) return;
     setRecordBusy(true);
@@ -224,17 +251,23 @@ export function AdminOrdersTab({ orders, onRefresh }: AdminOrdersTabProps) {
 
   const recordRefund = async () => {
     if (!selectedOrder) return;
+    const orderId = selectedOrder.id;
     setRecordBusy(true);
     setRecordError(null);
     try {
-      await rpc('admin_record_refund', {
-        p_order_id: selectedOrder.id,
+      const result = await rpc<{ payment_status?: Order['payment_status'] }>('admin_record_refund', {
+        p_order_id: orderId,
         p_amount: Number(refundAmount),
         p_reason: refundReason.trim(),
       });
       setRefundAmount('');
       setRefundReason('');
-      await loadActivity(selectedOrder.id);
+      await onRefresh();
+      setSelectedOrder((prev) => prev?.id === orderId ? {
+        ...prev,
+        payment_status: result.payment_status ?? prev.payment_status,
+      } : prev);
+      await loadActivity(orderId);
     } catch (saveError) {
       setRecordError(saveError instanceof Error ? saveError.message : 'The refund was not recorded.');
     } finally {
@@ -273,6 +306,15 @@ export function AdminOrdersTab({ orders, onRefresh }: AdminOrdersTabProps) {
     ]);
     downloadCsv(`three-ways-orders-${new Date().toISOString().slice(0, 10)}.csv`, [header, ...body]);
   };
+
+  const refundEligible = Boolean(selectedOrder && (
+    selectedOrder.status === 'cancelled'
+    || selectedOrder.status === 'refused'
+    || ['confirmed', 'collected', 'paid', 'refunded'].includes(selectedOrder.payment_status ?? '')
+  ));
+  const refundFullyRecorded = Boolean(
+    selectedOrder && Number(activity?.refunded_total ?? 0) >= selectedOrder.total_amount
+  );
 
   return (
     <div className="space-y-6">
@@ -505,8 +547,9 @@ export function AdminOrdersTab({ orders, onRefresh }: AdminOrdersTabProps) {
               {(selectedOrder.loyalty_discount_amount ?? 0) > 0 && (
                 <div className="flex justify-between text-crimson-deep">
                   <span>
-                    Loyalty reward — order {selectedOrder.loyalty_order_seq ?? ''} of card (
-                    {selectedOrder.loyalty_discount_percent ?? 10}%)
+                    {selectedOrder.loyalty_model === 'cycle'
+                      ? `Loyalty reward — position ${selectedOrder.loyalty_order_in_cycle ?? ''} of card (${selectedOrder.loyalty_discount_percent ?? 0}%)`
+                      : `Historical loyalty discount${selectedOrder.loyalty_discount_percent ? ` (${selectedOrder.loyalty_discount_percent}%)` : ''}`}
                   </span>
                   <span>-{formatEGP(selectedOrder.loyalty_discount_amount!)}</span>
                 </div>
@@ -515,17 +558,6 @@ export function AdminOrdersTab({ orders, onRefresh }: AdminOrdersTabProps) {
                 <div className="flex justify-between text-crimson-deep">
                   <span>Email Discount</span>
                   <span>-{formatEGP(selectedOrder.email_discount_amount)}</span>
-                </div>
-              )}
-              {(selectedOrder.loyalty_free_reward_amount ?? 0) > 0 && (
-                <div className="flex justify-between text-crimson-deep">
-                  <span>
-                    Loyalty free pair (5/5)
-                    {selectedOrder.loyalty_free_reward_product_name
-                      ? ` — ${selectedOrder.loyalty_free_reward_product_name}`
-                      : ''}
-                  </span>
-                  <span>-{formatEGP(selectedOrder.loyalty_free_reward_amount!)}</span>
                 </div>
               )}
               {selectedOrder.promo_discount_amount > 0 && (
@@ -544,6 +576,30 @@ export function AdminOrdersTab({ orders, onRefresh }: AdminOrdersTabProps) {
                 <span>Total (COD)</span>
                 <span>{formatEGP(selectedOrder.total_amount)}</span>
               </div>
+            </div>
+
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-ink/10 pt-4">
+              <div>
+                <p className="text-[10px] tracking-[0.18em] text-ink-faint uppercase">COD payment</p>
+                <p className="mt-1 text-[12px] text-ink-soft">
+                  {selectedOrder.payment_status === 'confirmed' || selectedOrder.payment_status === 'collected' || selectedOrder.payment_status === 'paid'
+                    ? 'Payment confirmed'
+                    : selectedOrder.payment_status === 'refunded'
+                      ? 'Refunded'
+                      : 'Payment not confirmed'}
+                </p>
+              </div>
+              {selectedOrder.payment_status !== 'confirmed' && selectedOrder.payment_status !== 'collected' && selectedOrder.payment_status !== 'paid' && selectedOrder.payment_status !== 'refunded' ? (
+                <button
+                  type="button"
+                  disabled={updatingId === selectedOrder.id}
+                  onClick={() => void handlePaymentConfirm(selectedOrder.id)}
+                  className="inline-flex items-center gap-1.5 border border-crimson/40 px-3 py-1.5 text-[11px] text-crimson-deep uppercase hover:border-crimson disabled:opacity-50"
+                >
+                  <Check className="h-3.5 w-3.5" />
+                  {updatingId === selectedOrder.id ? 'Confirming…' : 'Confirm payment'}
+                </button>
+              ) : null}
             </div>
 
             {/* Status with the loyalty rule stated where the action happens. */}
@@ -566,9 +622,10 @@ export function AdminOrdersTab({ orders, onRefresh }: AdminOrdersTabProps) {
                 </select>
               </div>
               <p className="max-w-[34ch] text-[11px] leading-relaxed text-ink-faint">
-                The loyalty card counts this order once — and only when the status is set to{' '}
-                <strong className="text-ink">Delivered</strong>. Accepted, Processing and Shipped do
-                not count; Cancelled never counts.
+                The loyalty card counts this order once — and only when it is{' '}
+                <strong className="text-ink">Delivered</strong> and its COD payment is{' '}
+                <strong className="text-ink">confirmed</strong>. Accepted, Processing and Shipped do
+                not count; Cancelled, Refused and Refunded do not count.
               </p>
             </div>
 
@@ -682,12 +739,14 @@ export function AdminOrdersTab({ orders, onRefresh }: AdminOrdersTabProps) {
                   </ul>
                 ) : (
                   <p className="mt-2 text-ink-faint">
-                    {selectedOrder.status === 'cancelled'
-                      ? 'Cancelled. Record any money returned below.'
-                      : 'No refunds recorded. A refund record requires a cancelled order.'}
+                    {selectedOrder.status === 'cancelled' || selectedOrder.status === 'refused'
+                      ? 'Cancelled or refused. Record any money returned below.'
+                      : refundEligible
+                        ? 'Payment confirmed. Record any money returned below.'
+                        : 'No refunds recorded. Confirm payment or cancel/refuse the order first.'}
                   </p>
                 )}
-                {selectedOrder.status === 'cancelled' ? (
+                {refundEligible && !refundFullyRecorded ? (
                   <div className="mt-2 flex flex-wrap gap-2">
                     <input
                       type="number"

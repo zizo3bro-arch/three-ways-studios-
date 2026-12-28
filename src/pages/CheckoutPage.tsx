@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowRight, Gift } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 import { useCart } from '../context/CartContext';
 import { useCustomerAuth } from '../context/CustomerAuthContext';
 import { createCodOrder, isVariantId, quoteCodOrder, subscribeNewsletter } from '../lib/api';
@@ -37,9 +37,7 @@ export function CheckoutPage() {
   const [promo, setPromo] = useState('');
   const [applied, setApplied] = useState('');
   const [emailDiscountPending, setEmailDiscountPending] = useState(false);
-  const [emailDiscountNote, setEmailDiscountNote] = useState<{ ok: boolean; text: string } | null>(
-    null
-  );
+  const [emailDiscountNote, setEmailDiscountNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [payment, setPayment] = useState<'COD'>('COD');
   const [attempt, setAttempt] = useState(0);
   const [checked, setChecked] = useState<CheckedQuote>();
@@ -102,10 +100,7 @@ export function CheckoutPage() {
     if (emailDiscountPending) return;
     setEmailDiscountNote(null);
     if (!validEmail) {
-      setEmailDiscountNote({
-        ok: false,
-        text: 'Enter your email address in Delivery details first to unlock 10% off.',
-      });
+      setEmailDiscountNote({ ok: false, text: 'Enter your email address first to unlock the separate email discount.' });
       return;
     }
     setEmailDiscountPending(true);
@@ -119,7 +114,7 @@ export function CheckoutPage() {
       ok: true,
       text: result.alreadySubscribed
         ? 'Email confirmed on the studio list. Verifying eligibility…'
-        : '10% Email Discount unlocked — updating your total…',
+        : 'Email discount unlocked — updating your total…',
     });
     retryQuote();
   }
@@ -345,77 +340,34 @@ export function CheckoutPage() {
             ))}
           </ul>
 
-          {/* Free pair of pants reward — applied automatically to this order (5th milestone). */}
-          {quote?.free_reward_available ? (
-            <div
-              className="mb-5 border border-crimson/40 bg-[rgba(165,18,27,0.04)] p-3.5"
-              data-testid="checkout-free-reward-box"
-            >
-              <div className="flex items-start gap-3">
-                <Gift aria-hidden className="mt-0.5 h-4 w-4 shrink-0 text-crimson" strokeWidth={2} />
-                <span>
-                  <strong className="block text-xs uppercase tracking-[0.12em] text-crimson">
-                    Order 5 reward: one free pair of pants
-                  </strong>
-                  <small>
-                    {quote.free_reward_product_name
-                      ? `One ${quote.free_reward_product_name} is free on this order.`
-                      : 'Exactly one eligible pair of pants in this order becomes free.'}{' '}
-                    Only one pair is free; every other item is charged normally.
-                  </small>
-                </span>
-              </div>
-            </div>
-          ) : null}
-
-          {/* Milestone 5 unlocked, but no pants in this bag: the order proceeds at
-              normal prices and the reward stays unlocked for a future order. */}
-          {quote?.loyalty_reward_type === 'free_pants' && !quote.free_reward_available ? (
-            <div
-              className="mb-5 border border-ink/20 p-3.5"
-              data-testid="checkout-free-reward-kept"
-            >
-              <strong className="block text-xs uppercase tracking-[0.12em] text-ink">
-                Your free pair of pants stays unlocked
-              </strong>
-              <small className="mt-1 block">
-                This bag has no eligible pants, so this order is charged normally and your reward
-                is kept. Add pants whenever you like — it never expires.
-              </small>
-            </div>
-          ) : null}
-
-          {/* Member Loyalty & Email Discount Eligibility (Non-Stacking 10%) */}
+          {/* The card reward is priced and reserved by PostgreSQL. EMAIL10 is
+              a separate newsletter benefit and never stacks with it. */}
           <div className="mb-5 border-y border-ink/16 py-3.5" data-testid="checkout-discount-box">
-            <p className="option-label">Member rewards &amp; Email Discount</p>
+            <p className="option-label">Loyalty Card &amp; Email Discount</p>
             {verifiedQuote?.loyalty_discount_applied ? (
               <p className="mt-1.5 text-[0.88rem] leading-relaxed text-ink-soft">
                 <strong className="text-crimson">
-                  {verifiedQuote.loyalty_discount_percent ?? 10}% loyalty reward applied to this order
+                  {verifiedQuote.loyalty_discount_percent ?? 10}% off the entire order
                 </strong>
-                {verifiedQuote.both_discounts_eligible
-                  ? ' — your loyalty reward and the email discount do not stack.'
-                  : ` — it belongs to order ${verifiedQuote.loyalty_order_seq ?? ''} of your rewards card.`}
+                {verifiedQuote.loyalty_order_in_cycle
+                  ? ` · position ${verifiedQuote.loyalty_order_in_cycle} of 5 on your card.`
+                  : '.'}{' '}
+                One card reward per order; rewards never stack.
               </p>
             ) : verifiedQuote?.email_discount_applied ? (
               <p className="mt-1.5 text-[0.88rem] leading-relaxed text-ink-soft">
-                <strong className="text-crimson">10% Email Discount applied</strong> for{' '}
-                {input.email.toLowerCase()}.
+                <strong className="text-crimson">Email Discount applied</strong> for{' '}
+                {input.email.toLowerCase()}. It does not stack with a Loyalty Card reward.
               </p>
-            ) : quote?.email_discount_already_used ? (
+            ) : verifiedQuote?.email_discount_already_used ? (
               <p className="mt-1.5 text-[0.88rem] leading-relaxed text-ink-soft">
-                The one-time 10% Email Discount has already been used for this email address.
-                {customer
-                  ? ' Your rewards card still discounts order 3 by 10% and order 4 by 20%.'
-                  : ''}
+                The one-time Email Discount has already been used for this email address.
               </p>
             ) : (
               <div className="mt-1.5">
                 <p className="text-[0.86rem] leading-relaxed text-ink-soft">
-                  Submit your email address for a one-time 10% discount, or sign in: order 3 of
-                  your rewards card saves 10% on that same order, order 4 saves 20%, and order 5
-                  makes one pair of pants free on that same order — never a later one (discounts
-                  do not stack).
+                  Join the Loyalty Card for 10% off your first order, then 5% / 10% / 20% / 50%.
+                  You can also subscribe separately for the one-time Email Discount.
                 </p>
                 <button
                   type="button"
@@ -425,16 +377,19 @@ export function CheckoutPage() {
                 >
                   {emailDiscountPending ? 'Applying…' : 'Submit email for 10% discount'}
                 </button>
-                {emailDiscountNote ? (
-                  <p
-                    className="form-note"
-                    role={emailDiscountNote.ok ? 'status' : 'alert'}
-                  >
-                    {emailDiscountNote.text}
-                  </p>
-                ) : null}
               </div>
             )}
+            {verifiedQuote?.loyalty_membership_active && !verifiedQuote.loyalty_discount_applied ? (
+              <p className="mt-1.5 text-[0.88rem] leading-relaxed text-ink-soft">
+                Your next card reward is reserved for another order. No additional loyalty discount
+                is applied to this order.
+              </p>
+            ) : null}
+            {emailDiscountNote ? (
+              <p className="form-note" role={emailDiscountNote.ok ? 'status' : 'alert'}>
+                {emailDiscountNote.text}
+              </p>
+            ) : null}
           </div>
 
           <label htmlFor="promo-code" className="option-label">
@@ -502,12 +457,6 @@ export function CheckoutPage() {
               <div>
                 <dt>Email discount ({verifiedQuote.email_discount_percent}%)</dt>
                 <dd>−{formatEGP(verifiedQuote.email_discount_amount)}</dd>
-              </div>
-            )}
-            {Boolean(verifiedQuote?.free_reward_applied && verifiedQuote.free_reward_amount) && (
-              <div>
-                <dt>Free pair of pants reward (5/5)</dt>
-                <dd>−{formatEGP(verifiedQuote!.free_reward_amount!)}</dd>
               </div>
             )}
             {!!verifiedQuote?.promo_discount_amount && (

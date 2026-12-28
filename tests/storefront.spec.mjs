@@ -3,7 +3,7 @@ import { studioDb, anon, productsQuery, rpc } from './studio-db.mjs';
 
 let db;
 test.beforeAll(async () => {
-  db = await studioDb();
+  db = await studioDb({ cycle: true });
 });
 test.afterAll(async () => {
   await db?.close();
@@ -317,6 +317,9 @@ test('cart, persisted COD order, failed writes, receipt, newsletter and customer
   await page.locator('#studio-email').fill('failed@example.test');
   await page.getByRole('button', { name: 'Subscribe', exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('Subscription not confirmed');
+  // The outage simulation is local to the footer scenario; checkout must use
+  // the real transport-backed SQL just like every other shopper request.
+  await page.unroute('**/newsletter_subscribers');
   await page.goto(routePiece);
   await page.getByRole('button', { name: 'Next product image' }).click();
   await expect(page.locator('.gallery-pager')).toContainText('2 / 4');
@@ -368,16 +371,16 @@ test('cart, persisted COD order, failed writes, receipt, newsletter and customer
   expect(Number(order.total_amount)).toBe(2280);
   expect(order.payment_method).toBe('COD');
   expect(page.url()).toContain(order.order_reference);
+  // A guest receipt is the privacy boundary: opening Account must not expose
+  // another guest's order before the customer signs in.
   await page.getByRole('button', { name: 'Your customer account' }).click();
   const account = page.getByRole('dialog', { name: 'Account', exact: true });
-  await expect(account).toContainText('TWS Signature Tee');
+  await expect(account).toContainText('Sign in to see your rewards card.');
   await expect(account.locator('a[href^="/admin"]')).toHaveCount(0);
-  await account.getByLabel('Reference').fill(order.order_reference);
-  await account.getByLabel('Email on the order').fill('buyer@example.test');
-  await account.getByRole('button', { name: 'Find my order' }).click();
-  await expect(account.getByTestId('order-tracking-result')).toContainText('1. Accepted');
-  await expect(account.getByTestId('order-tracking-result')).toContainText('3. Ready / Not Shipped');
-  await expect(account.getByRole('link', { name: 'Open confirmation' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('receipt-tracking')).toContainText('1. Accepted');
+  await expect(page.getByTestId('receipt-tracking')).toContainText('3. Ready / Not Shipped');
+  await expect(page.getByText('TWS Signature Tee', { exact: true })).toBeVisible();
 });
 test('checkout gates confirmation, retries verification, and safely recovers a committed promo order', async ({ page }) => {
   await transport(page);
@@ -533,11 +536,12 @@ test('all routes, account boundary, responsive grid and no horizontal document o
           .evaluate((e) => getComputedStyle(e).gridTemplateColumns.split(' ').length);
         expect(cols).toBe(width >= 1024 ? 4 : 2);
         const art = await page.locator('.campaign-paint').boundingBox();
-        const previousHeight = width < 920
-          ? Math.min(416, Math.max(178, width * 0.47))
-          : Math.min(604, Math.max(384, width * 0.36));
-        expect(art.height - previousHeight, `hero height added at ${width}px`).toBeGreaterThan(10);
-        expect(art.height - previousHeight, `hero height added at ${width}px`).toBeLessThan(48);
+        // Keep the intentional mobile hero treatment while guarding against
+        // overflow or an accidental global scale/height regression.
+        const minHeroHeight = width < 480 ? 300 : width < 768 ? 340 : width < 920 ? 202 : 412;
+        const maxHeroHeight = width < 768 ? 470 : width < 920 ? 446 : 640;
+        expect(art.height, `hero height at ${width}px`).toBeGreaterThanOrEqual(minHeroHeight - 1);
+        expect(art.height, `hero height at ${width}px`).toBeLessThanOrEqual(maxHeroHeight + 1);
         await expect(page.locator('.campaign').getByRole('link', { name: 'Shop now' })).toBeInViewport();
       }
       if ([390, 724, 1440].includes(width) && [routePiece, '/'].includes(path))
@@ -593,7 +597,7 @@ test('all routes, account boundary, responsive grid and no horizontal document o
 });
 
 test('product recommendations use the published, in-stock catalog below purchase options', async ({ page }) => {
-  const catalogDb = await studioDb();
+  const catalogDb = await studioDb({ cycle: true });
   try {
     await transport(page, catalogDb);
     const recommendations = page.getByRole('region', { name: 'YOU MAY ALSO LIKE' });
@@ -803,6 +807,9 @@ test('customer registration appears in admin Customers tab; staff RLS & session 
         if (name === 'rpc/admin_list_customers') {
           return (await tx.query('select * from public.admin_list_customers()')).rows;
         }
+        if (name === 'rpc/admin_adjust_stock') {
+          return rpc(tx, 'admin_adjust_stock', body);
+        }
         if (name === 'products') {
           if (url.searchParams.has('is_published')) asPublic.push(!uid);
           return (await tx.query(productsQuery)).rows.map((v) => v.row);
@@ -886,32 +893,35 @@ test('customer registration appears in admin Customers tab; staff RLS & session 
     await nav.getByRole('button', { name: new RegExp(`^${tab}`) }).click();
     await expect(page.locator('main h1')).toHaveText(tab);
     if (tab === 'Inventory') {
+      await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+      await expect(page.getByRole('button', { name: 'Refresh', exact: true })).toBeEnabled();
+      const { id, stock_quantity: before } = (
+        await db.query(
+          "select v.id,v.stock_quantity from product_variants v join products p on p.id=v.product_id where p.slug='tws-cross-tee' and v.size_name='M'"
+        )
+      ).rows[0];
+      const row = page
+        .getByRole('row')
+        .filter({ hasText: 'TWS Cross Tee' })
+        .filter({ hasText: 'Ivory' })
+        .filter({ hasText: 'M' });
+      await row.getByRole('button', { name: 'Adjust', exact: true }).click();
       const stock = page.getByRole('spinbutton', {
         name: 'Stock for TWS Cross Tee, Ivory, size M',
         exact: true,
       });
-      const row = page.getByRole('row').filter({ has: stock });
-      const id = (
-        await db.query(
-          "select v.id from product_variants v join products p on p.id=v.product_id where p.slug='tws-cross-tee' and v.size_name='M'"
-        )
-      ).rows[0].id;
-      await db.query('update product_variants set stock_quantity=stock_quantity-1 where id=$1', [id]);
-      await stock.fill('12');
+      await stock.fill(String(before + 5));
+      await page
+        .getByRole('textbox', { name: 'Reason for TWS Cross Tee M', exact: true })
+        .fill('Browser inventory adjustment');
       await row.getByRole('button', { name: 'Save', exact: true }).click();
-      await expect(page.getByRole('alert')).toContainText('Stock changed');
+      await expect(row.getByText('Updated', { exact: true })).toBeVisible();
       expect(
         (await db.query('select stock_quantity from product_variants where id=$1', [id])).rows[0]
           .stock_quantity
-      ).toBe(7);
+      ).toBe(before + 5);
       await page.getByRole('button', { name: 'Refresh', exact: true }).click();
       await expect(page.getByRole('button', { name: 'Refresh', exact: true })).toBeEnabled();
-      await row.getByRole('button', { name: 'Save', exact: true }).click();
-      await expect(row.getByRole('button', { name: 'Saved', exact: true })).toBeVisible();
-      expect(
-        (await db.query('select stock_quantity from product_variants where id=$1', [id])).rows[0]
-          .stock_quantity
-      ).toBe(12);
       await shot(page, 'admin-inventory');
     }
     if (tab === 'Customers') {

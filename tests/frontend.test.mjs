@@ -5,7 +5,7 @@ import { createServer } from 'vite';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
-test('frontend: order tracking stages, loyalty & discount UI, show-all-products, hero/PDP CSS, and simplified About page', async (t) => {
+test('frontend: order tracking, fixed loyalty cycle, discount UI, catalog, and page CSS', async (t) => {
   const vite = await createServer({
     server: { middlewareMode: true },
     appType: 'custom',
@@ -64,7 +64,6 @@ test('frontend: order tracking stages, loyalty & discount UI, show-all-products,
           shipping_cost: 75,
           email_discount_amount: 0,
           loyalty_discount_amount: 140,
-          loyalty_free_reward_amount: 0,
           promo_discount_amount: 0,
           discount_total: 140,
           applied_promo_code: null,
@@ -214,14 +213,13 @@ test('frontend: order tracking stages, loyalty & discount UI, show-all-products,
   // Signed out, the page states what the card is and the exact ladder, without
   // pretending anyone has progress.
   assert.match(accountHtml, /Sign in to see your rewards card\./);
-  assert.match(accountHtml, /Five delivered orders complete a card\./);
-  assert.match(accountHtml, /Order 3 takes 10% off, order 4 takes 20% off/);
+  assert.match(accountHtml, /10% \/ 5% \/ 10% \/ 20% \/ 50%/);
+  assert.match(accountHtml, /Only delivered orders with confirmed payment count/);
   assert.match(accountHtml, /10% off/);
   assert.match(accountHtml, /20% off/);
-  assert.match(accountHtml, /One pair free/);
+  assert.match(accountHtml, /50% off/);
   assert.match(accountHtml, /acct-ladder--signout/);
-  // The old duplicated "Loyalty rewards — 10% · 20% · free pants" panel must be gone.
-  assert.doesNotMatch(accountHtml, /Loyalty rewards . 10% . 20% . free pants/);
+  assert.doesNotMatch(accountHtml, /free pair|free pants|One pair free/i);
   // An unauthenticated visitor is never shown somebody else's progress numbers.
   assert.doesNotMatch(accountHtml, /\d+\/5/);
   // Signed-out visitors get the ladder only; the signed-in account body carries
@@ -313,20 +311,14 @@ test('frontend: order tracking stages, loyalty & discount UI, show-all-products,
   assert.match(css, /\.lw-card-3d\.is-front \{\s*transform:\s*rotateY\(180deg\);?\s*\}/);
   assert.match(css, /\.lw-card-face--front \{\s*transform:\s*rotateY\(180deg\);?\s*\}/);
 
-  // Strict same-order model must be reflected in the copy the customer reads:
-  // no "save it for later / carried forward / redeem at a later checkout" claim,
-  // and the milestone-5 bag is explicitly required to contain the pants.
+  // Checkout and account copy describe only the fixed percentage cycle.
   const checkoutSource = await readFile('src/pages/CheckoutPage.tsx', 'utf8');
-  assert.match(checkoutSource, /checkout-free-reward-kept/);
-  assert.match(checkoutSource, /stays unlocked/);
-  assert.match(checkoutSource, /it never expires/);
-  assert.doesNotMatch(checkoutSource, /checkout-free-reward-required/);
-  assert.doesNotMatch(checkoutSource, /cannot be saved for a later one/);
+  assert.match(checkoutSource, /10% off your first order, then 5% \/ 10% \/ 20% \/ 50%/);
+  assert.doesNotMatch(checkoutSource, /p_redeem_free_reward|free[_ -]reward|free pair|free pants/i);
 
   const accountSource = await readFile('src/components/account/CustomerAccountBody.tsx', 'utf8');
-  assert.match(accountSource, /never expires/);
-  assert.match(accountSource, /never use it up/);
-  assert.doesNotMatch(accountSource, /Forfeited/);
+  assert.match(accountSource, /Only delivered orders with confirmed payment count/);
+  assert.doesNotMatch(accountSource, /never expires|never use it up|Forfeited|free pair|free pants/i);
 
   // The auto-flip is a one-shot: guarded by a ref, skipped for reduced motion,
   // and it must start from the back face.
@@ -344,17 +336,55 @@ test('frontend: order tracking stages, loyalty & discount UI, show-all-products,
   assert.match(cardSource, /data-complete=\{done \? 'true' : 'false'\}/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
 
-  // Only a manually delivered order may stamp a circle: the history card must
-  // say so, and progress comes from the server field, never a local counter.
+  // Delivery alone is insufficient: the history card explains the payment gate.
   const orderCardSource = await readFile('src/components/account/AccountOrderCard.tsx', 'utf8');
-  assert.match(orderCardSource, /Counts once it is marked delivered/);
+  assert.match(orderCardSource, /Counts once delivered and payment is confirmed/);
+  assert.match(orderCardSource, /Counts once payment is confirmed/);
   assert.match(orderCardSource, /Not counted toward your loyalty card/);
-  // Progress is the server's count of delivered orders in the open cycle. The
-  // card is never fed a local counter, and the reward banner is driven by the
-  // server's next_reward + the stamped progress, so it cannot fire a cycle early.
+  assert.match(orderCardSource, /Historical order — not imported into the new card/);
+  assert.match(orderCardSource, /No card reward attached to this order/);
+
+  const { AccountOrderCard } = await vite.ssrLoadModule('/src/components/account/AccountOrderCard.tsx');
+  const renderOrderCard = (overrides) => renderToStaticMarkup(
+    React.createElement(
+      MemoryRouter,
+      null,
+      React.createElement(AccountOrderCard, {
+        email: 'member@example.test',
+        order: {
+          order_id: 'order-1',
+          order_reference: 'TWS-2026-TEST0001',
+          created_at: '2026-11-19T12:00:00Z',
+          status: 'delivered',
+          tracking: resolveTrackingStage('delivered'),
+          payment_status: 'confirmed',
+          total_amount: 1400,
+          items: [],
+          is_completed: true,
+          ...overrides,
+        },
+      })
+    )
+  );
+  const legacyOrderHtml = renderOrderCard({
+    loyalty_model: 'legacy', loyalty_order_seq: 5, loyalty_discount_amount: 280,
+  });
+  assert.match(legacyOrderHtml, /Historical order — not imported into the new card/);
+  assert.doesNotMatch(legacyOrderHtml, /Counted toward your loyalty card/);
+  const unrewardedOrderHtml = renderOrderCard({
+    loyalty_model: null, loyalty_order_seq: null, loyalty_discount_amount: 0,
+  });
+  assert.match(unrewardedOrderHtml, /No card reward attached to this order/);
+  assert.doesNotMatch(unrewardedOrderHtml, /Counted toward your loyalty card/);
+  const cycleOrderHtml = renderOrderCard({
+    loyalty_model: 'cycle', loyalty_order_seq: 1, loyalty_discount_amount: 140,
+  });
+  assert.match(cycleOrderHtml, /Counted toward your loyalty card/);
+
+  // Progress and the next reward come from the server, never a local counter.
   assert.match(accountSource, /loyalty\?\.progress_in_cycle \?\? 0/);
-  assert.match(accountSource, /loyalty\?\.next_reward\?\.available/);
-  assert.match(accountSource, /unlockedFromProgress\(progress\)/);
+  assert.match(accountSource, /nextReward\?\.available/);
+  assert.doesNotMatch(accountSource, /unlockedFromProgress/);
   assert.doesNotMatch(accountSource, /progressCount\s*=\s*[0-9]/);
   assert.doesNotMatch(accountSource, /progress=\{[0-9]/);
 });

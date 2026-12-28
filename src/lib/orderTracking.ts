@@ -98,6 +98,15 @@ export function resolveTrackingStage(
         is_completed: false,
         is_cancelled: true,
       };
+    case 'refused':
+      return {
+        step: 0,
+        code: 'cancelled',
+        label: 'Refused',
+        description: 'Delivery was refused.',
+        is_completed: false,
+        is_cancelled: true,
+      };
     default:
       return {
         step: 1,
@@ -116,6 +125,7 @@ export const ADMIN_STATUS_OPTIONS: Array<{ value: OrderStatus; label: string }> 
   { value: 'processing', label: 'PROCESSING — Preparing' },
   { value: 'ready', label: 'READY — Ready / Not Shipped' },
   { value: 'shipped', label: 'SHIPPED — Out for Delivery' },
-  { value: 'delivered', label: 'DELIVERED — Completed Purchase' },
-  { value: 'cancelled', label: 'CANCELLED — Cancelled' },
+  { value: 'delivered', label: 'DELIVERED — Delivery Complete' },
+  { value: 'cancelled', label: 'CANCELLED — Not Counted' },
+  { value: 'refused', label: 'REFUSED — Not Counted' },
 ];

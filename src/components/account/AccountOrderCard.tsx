@@ -19,8 +19,8 @@ function formatEGP(value: number) {
 
 /**
  * One order, at a glance: number, date, status chip, total and a plain-language
- * timeline. The fifth node lights up only for a delivered order, which is
- * exactly the event that stamps a loyalty circle.
+ * timeline. A delivered order counts toward the loyalty card only after its
+ * COD payment has also been confirmed.
  */
 export function AccountOrderCard({
   order,
@@ -34,6 +34,16 @@ export function AccountOrderCard({
   const stage = resolveTrackingStage(order.status, order.tracking);
   const cancelled = stage.is_cancelled;
   const delivered = stage.is_completed && !cancelled;
+  const paymentConfirmed = ['confirmed', 'collected', 'paid'].includes(order.payment_status ?? '');
+  const cycleReward = order.loyalty_model === 'cycle'
+    && order.loyalty_order_seq != null
+    && (order.loyalty_discount_amount ?? 0) > 0;
+  const historicalLoyalty = order.loyalty_model === 'legacy'
+    || (order.loyalty_model !== 'cycle' && (order.loyalty_order_seq != null || (order.loyalty_discount_amount ?? 0) > 0));
+  const completed = order.is_completed ?? (delivered && paymentConfirmed);
+  const countsForLoyalty = Boolean(completed && paymentConfirmed && cycleReward);
+  const refunded = order.payment_status === 'refunded';
+  const completionDenied = delivered && paymentConfirmed && order.is_completed === false;
   const reached = delivered ? 5 : cancelled ? Math.min(stage.step, 4) : stage.step;
 
   return (
@@ -85,22 +95,23 @@ export function AccountOrderCard({
         ))}
       </ul>
 
-      {(order.loyalty_free_reward_amount ?? 0) > 0 ? (
-        <p className="ord-reward">
-          Free pair of pants applied
-          {order.loyalty_free_reward_product_name
-            ? ` — ${order.loyalty_free_reward_product_name}`
-            : ''}
-        </p>
-      ) : null}
-
       <div className="ord-card-foot">
         <span>
-          {delivered
+          {countsForLoyalty
             ? 'Counted toward your loyalty card'
             : cancelled
               ? 'Not counted toward your loyalty card'
-              : 'Counts once it is marked delivered'}
+              : refunded
+                ? 'Not counted toward your loyalty card — refunded'
+                : completionDenied
+                  ? 'Not counted toward your loyalty card'
+                  : historicalLoyalty
+                  ? 'Historical order — not imported into the new card'
+                  : delivered && paymentConfirmed
+                    ? 'No card reward attached to this order'
+                    : delivered
+                      ? 'Counts once payment is confirmed'
+                      : 'Counts once delivered and payment is confirmed'}
         </span>
         <Link
           to={`/order-confirmation/${encodeURIComponent(order.order_reference)}`}

@@ -318,7 +318,7 @@ export function AdminInventoryTab({ products, onRefresh }: AdminInventoryTabProp
                               min={0}
                               value={targetQty}
                               onChange={(event) => setTargetQty(Math.max(0, Number(event.target.value)))}
-                              aria-label={`New stock for ${product.name} ${variant.size_name}`}
+                              aria-label={`Stock for ${product.name}, ${variant.color_name}, size ${variant.size_name}`}
                               className="w-20 border border-ink/15 bg-paper/60 px-2 py-1 text-xs"
                             />
                             {QUICK.map((quick) => (

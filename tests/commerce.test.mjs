@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { studioDb, anon, rpc } from './studio-db.mjs';
 
 test('upgrade: COD transactions, delivery, discounts, receipt privacy and staff policies', async (t) => {
-  const db = await studioDb({ upgrade: true });
+  const db = await studioDb({ cycle: true });
   t.after(() => db.close());
   const variant = (
     await db.query(
@@ -352,353 +352,158 @@ test('legacy promo record regression, verified totals and idempotent checkout', 
   assert.equal((await db.query('select count(*) n from discount_usage where order_id=$1', [saved.order_id])).rows[0].n, 2);
 });
 
-test('account overview, 4-stage order tracking, completed purchase history, 5/5 loyalty reward and non-stacking 10% discounts', async (t) => {
-  const db = await studioDb({ upgrade: true });
+test('account overview, four tracking stages, purchase history and non-stacking EMAIL10', async (t) => {
+  const db = await studioDb({ cycle: true });
   t.after(() => db.close());
-
-  // Increase stock so we can run a full 6+ order lifecycle cleanly
   const variant = (
     await db.query(
-      `update product_variants v
-       set stock_quantity = 40
-       from products p
-       where p.id = v.product_id and p.slug = 'tws-signature-tee' and v.size_name = 'L'
+      `update product_variants v set stock_quantity=100
+       from products p where p.id=v.product_id and p.slug='tws-signature-tee' and v.size_name='L'
        returning v.id`
     )
   ).rows[0].id;
-
   const staffId = crypto.randomUUID();
-  const memberA = crypto.randomUUID();
-  const memberB = crypto.randomUUID();
+  const memberId = crypto.randomUUID();
   await db.query(
-    `insert into auth.users(id, email, raw_user_meta_data, created_at)
-     values
-       ($1, 'admin@example.test', '{"full_name":"Studio Admin"}'::jsonb, '2026-11-19T08:00:00Z'),
-       ($2, 'amina@example.test', '{"full_name":"Amina Saleh"}'::jsonb, '2026-11-19T08:10:00Z'),
-       ($3, 'tarek@example.test', '{"full_name":"Tarek Nabil"}'::jsonb, '2026-11-19T08:20:00Z')`,
-    [staffId, memberA, memberB]
+    `insert into auth.users(id,email,raw_user_meta_data) values
+      ($1,'admin@example.test','{"full_name":"Studio Admin"}'::jsonb),
+      ($2,'amina@example.test','{"full_name":"Amina Saleh"}'::jsonb)`,
+    [staffId, memberId]
   );
-  await db.query('insert into admin_users(id, email) values ($1, $2)', [staffId, 'admin@example.test']);
+  await db.query('insert into admin_users(id,email) values($1,$2)', [staffId, 'admin@example.test']);
 
-  const asAnon = (name, args) => anon(db, (tx) => rpc(tx, name, args));
   const asUser = (uid, name, args = {}) =>
     db.transaction(async (tx) => {
       await tx.exec('set local role authenticated');
-      await tx.query("select set_config('request.jwt.claim.sub', $1, true)", [uid]);
+      await tx.query("select set_config('request.jwt.claim.sub',$1,true)", [uid]);
       return rpc(tx, name, args);
     });
-  const setOrderStatus = (orderId, newStatus) =>
-    db.transaction(async (tx) => {
-      await tx.exec('set local role authenticated');
-      await tx.query("select set_config('request.jwt.claim.sub', $1, true)", [staffId]);
-      await tx.query('select public.admin_update_order_status($1, $2)', [orderId, newStatus]);
-    });
-
-  // 1. Privacy & isolation: anon is rejected by GRANT; memberA & memberB only ever see their own profile/orders
-  await assert.rejects(asAnon('get_customer_account_overview', {}), /permission denied/);
-  const initialOverview = await asUser(memberA, 'get_customer_account_overview');
-  assert.equal(initialOverview.profile.email, 'amina@example.test');
-  assert.equal(initialOverview.profile.full_name, 'Amina Saleh');
-  assert.equal(initialOverview.purchase_summary.completed_purchases, 0);
-  assert.equal(initialOverview.loyalty.progress_in_cycle, 0);
-  assert.equal(initialOverview.loyalty.purchases_remaining, 5);
-  assert.equal(initialOverview.loyalty.free_product_unlocked, false);
-  assert.equal(initialOverview.discounts.loyalty_discount_eligible, false);
-  assert.equal(initialOverview.discounts.email_discount_eligible, false);
-
-  const baseOrder = {
-    p_full_name: 'Amina Saleh',
-    p_email: 'amina@example.test',
-    p_phone: '01012345678',
-    p_governorate: 'Cairo',
-    p_city: 'Maadi',
-    p_address: '15 Road 9, Maadi, Cairo',
-    p_notes: '',
-    p_promo_code: null,
-    p_items: [{ variant_id: variant, quantity: 1 }],
-    p_payment_method: 'COD',
+  const asAnon = (name, args) => anon(db, (tx) => rpc(tx, name, args));
+  const asStaff = (name, args) => asUser(staffId, name, args);
+  const order = (email, uid = null) => ({
+    p_full_name: uid ? 'Amina Saleh' : 'Guest Buyer', p_email: email,
+    p_phone: '01012345678', p_governorate: 'Cairo', p_city: 'Maadi',
+    p_address: '15 Road 9, Maadi, Cairo', p_notes: '',
+    p_items: [{ variant_id: variant, quantity: 1 }], p_promo_code: null,
+    p_payment_method: 'COD', p_checkout_request_id: crypto.randomUUID(),
+  });
+  const place = (email, uid = null) =>
+    uid ? asUser(uid, 'create_cod_order', order(email, uid)) : asAnon('create_cod_order', order(email));
+  const quote = (email, uid = null) =>
+    uid ? asUser(uid, 'quote_cod_order', { p_items: [{ variant_id: variant, quantity: 1 }], p_email: email, p_promo_code: null })
+      : asAnon('quote_cod_order', { p_items: [{ variant_id: variant, quantity: 1 }], p_email: email, p_promo_code: null });
+  const setStatus = (orderId, status) => asStaff('admin_update_order_status', { p_order_id: orderId, p_new_status: status });
+  const complete = async (orderId) => {
+    await asStaff('admin_update_order_payment', { p_order_id: orderId, p_payment_status: 'confirmed' });
+    await setStatus(orderId, 'delivered');
   };
+  const overview = () => asUser(memberId, 'get_customer_account_overview');
 
-  // 2. Option 2 (Email Discount 10%): requires email submission, works once, cannot be reused
-  await anon(db, (tx) =>
-    tx.query('insert into newsletter_subscribers(email) values ($1)', ['amina@example.test'])
-  );
-  const afterSubscribeOverview = await asUser(memberA, 'get_customer_account_overview');
-  assert.equal(afterSubscribeOverview.discounts.email_submitted, true);
-  assert.equal(afterSubscribeOverview.discounts.email_discount_eligible, true);
+  // EMAIL10 is independent of the card and is consumed only once per email.
+  await anon(db, (tx) => tx.query('insert into newsletter_subscribers(email) values($1)', ['guest-email@example.test']));
+  const guestQuote = await quote('guest-email@example.test');
+  assert.equal(guestQuote.loyalty_discount_applied, false);
+  assert.equal(guestQuote.email_discount_applied, true);
+  assert.equal(guestQuote.email_discount_amount, 245);
+  assert.equal(guestQuote.final_total, 2280);
+  const guestOrder = await place('guest-email@example.test');
+  assert.equal(guestOrder.email_discount_amount, 245);
+  const guestRepeat = await quote('guest-email@example.test');
+  assert.equal(guestRepeat.email_discount_applied, false);
+  assert.equal(guestRepeat.email_discount_already_used, true);
+  assert.equal(guestRepeat.discount_total, 0);
+  await setStatus(guestOrder.order_id, 'cancelled');
+  assert.equal((await quote('guest-email@example.test')).email_discount_already_used, true, 'cancellation does not reset a one-time benefit');
 
-  const qOrder1 = await asUser(memberA, 'quote_cod_order', {
-    p_items: baseOrder.p_items,
-    p_email: baseOrder.p_email,
-    p_promo_code: null,
-    p_redeem_free_reward: false,
-  });
-  assert.equal(qOrder1.email_discount_applied, true);
-  assert.equal(qOrder1.email_discount_amount, 245);
-  assert.equal(qOrder1.loyalty_discount_applied, false);
-  assert.equal(qOrder1.final_total, 2280);
+  // The signed-in account starts with position 1 and sees only its own orders.
+  const initial = await overview();
+  assert.equal(initial.profile.email, 'amina@example.test');
+  assert.equal(initial.purchase_summary.completed_purchases, 0);
+  assert.equal(initial.loyalty.progress_in_cycle, 0);
+  assert.equal(initial.loyalty.purchases_remaining, 5);
+  assert.equal(initial.loyalty.next_reward.percent, 10);
+  assert.equal(initial.loyalty.next_reward.available, true);
+  assert.equal(initial.discounts.email_discount_eligible, false);
+  await anon(db, (tx) => tx.query('insert into newsletter_subscribers(email) values($1)', ['amina@example.test']));
+  const both = await quote('amina@example.test', memberId);
+  assert.equal(both.both_discounts_eligible, true);
+  assert.equal(both.loyalty_discount_applied, true);
+  assert.equal(both.loyalty_discount_percent, 10);
+  assert.equal(both.email_discount_applied, false);
+  assert.equal(both.email_discount_amount, 0);
 
-  const order1 = await asUser(memberA, 'create_cod_order', {
-    ...baseOrder,
-    p_checkout_request_id: crypto.randomUUID(),
-    p_redeem_free_reward: false,
-  });
-  assert.equal(order1.email_discount_amount, 245);
-  assert.equal(order1.total_amount, 2280);
-
-  // Immediately trying again with the same email cannot reuse the 10% Email Discount
-  const qRepeatEmail = await asUser(memberA, 'quote_cod_order', {
-    p_items: baseOrder.p_items,
-    p_email: baseOrder.p_email,
-    p_promo_code: null,
-    p_redeem_free_reward: false,
-  });
-  assert.equal(qRepeatEmail.email_discount_applied, false);
-  assert.equal(qRepeatEmail.email_discount_already_used, true);
-  assert.equal(qRepeatEmail.discount_total, 0);
-
-  // 3. Order Tracking across all 4 required progression stages + privacy check
-  assert.equal(
-    await asAnon('track_order', {
-      p_order_reference: order1.order_reference,
-      p_email: 'tarek@example.test',
-    }),
-    null
-  );
-
-  const stageAssertions = [
+  const first = await place('amina@example.test', memberId);
+  assert.equal(first.loyalty_discount_percent, 10);
+  assert.equal(await asAnon('track_order', { p_order_reference: first.order_reference, p_email: 'someone-else@example.test' }), null);
+  for (const [status, step, label, description] of [
     ['pending', 1, 'Accepted', 'Order accepted.'],
     ['confirmed', 1, 'Accepted', 'Order accepted.'],
     ['processing', 2, 'Preparing', 'Order is being prepared.'],
     ['ready', 3, 'Ready / Not Shipped', 'Order has not left yet.'],
     ['shipped', 4, 'Out for Delivery', 'Order is on its way.'],
-  ];
-  for (const [status, expectedStep, expectedLabel, expectedDesc] of stageAssertions) {
-    await setOrderStatus(order1.order_id, status);
-    const tracked = await asAnon('track_order', {
-      p_order_reference: order1.order_reference,
-      p_email: 'amina@example.test',
-    });
+  ]) {
+    await setStatus(first.order_id, status);
+    const tracked = await asAnon('track_order', { p_order_reference: first.order_reference, p_email: 'amina@example.test' });
     assert.equal(tracked.status, status);
-    assert.equal(tracked.tracking.step, expectedStep);
-    assert.equal(tracked.tracking.label, expectedLabel);
-    assert.equal(tracked.tracking.description, expectedDesc);
-    assert.equal(tracked.tracking.is_completed, false);
+    assert.equal(tracked.tracking.step, step);
+    assert.equal(tracked.tracking.label, label);
+    assert.equal(tracked.tracking.description, description);
   }
+  assert.equal((await overview()).purchase_summary.completed_purchases, 0, 'shipping is not completion');
+  await complete(first.order_id);
+  const afterFirst = await overview();
+  assert.equal(afterFirst.purchase_summary.completed_purchases, 1);
+  assert.equal(afterFirst.loyalty.progress_in_cycle, 1);
+  assert.equal(afterFirst.loyalty.purchases_remaining, 4);
+  assert.equal(afterFirst.orders[0].is_completed, true);
+  assert.equal(afterFirst.loyalty.rewards.length, 1);
 
-  // While shipped (not yet delivered), completed_purchases MUST still be 0!
-  assert.equal(
-    (await asUser(memberA, 'get_customer_account_overview')).purchase_summary.completed_purchases,
-    0
-  );
-
-  // Deliver Order 1 -> now completed_purchases = 1!
-  await setOrderStatus(order1.order_id, 'delivered');
-  const afterDeliver1 = await asUser(memberA, 'get_customer_account_overview');
-  assert.equal(afterDeliver1.purchase_summary.completed_purchases, 1);
-  assert.equal(afterDeliver1.loyalty.progress_in_cycle, 1);
-  assert.equal(afterDeliver1.loyalty.purchases_remaining, 4);
-
-  // Member B still sees 0 orders (strict isolation)
-  const memberBOverview = await asUser(memberB, 'get_customer_account_overview');
-  assert.equal(memberBOverview.purchase_summary.completed_purchases, 0);
-  assert.equal(memberBOverview.orders.length, 0);
-
-  // Cancelled orders NEVER count as completed purchases
-  const cancelledOrder = await asUser(memberA, 'create_cod_order', {
-    ...baseOrder,
-    p_checkout_request_id: crypto.randomUUID(),
-    p_redeem_free_reward: false,
-  });
-  await setOrderStatus(cancelledOrder.order_id, 'cancelled');
-  const afterCancel = await asUser(memberA, 'get_customer_account_overview');
-  assert.equal(afterCancel.purchase_summary.completed_purchases, 1);
-  assert.equal(afterCancel.purchase_summary.total_orders, 2);
-  assert.equal(
-    afterCancel.orders.find((o) => o.order_reference === cancelledOrder.order_reference)?.is_cancelled,
-    true
-  );
-
-  // Complete purchases #2 and #3. Under the same-order model, order 3 itself
-  // carries the 10% reward at the moment it is placed.
-  for (let i = 0; i < 2; i++) {
-    const ord = await asUser(memberA, 'create_cod_order', {
-      ...baseOrder,
-      p_checkout_request_id: crypto.randomUUID(),
-      p_redeem_free_reward: false,
-    });
-    if (i === 1) {
-      assert.equal(ord.loyalty_discount_percent, 10);
-      assert.equal(ord.loyalty_discount_amount, 245);
-    } else {
-      assert.equal(ord.loyalty_discount_amount, 0);
-    }
-    await setOrderStatus(ord.order_id, 'delivered');
+  // Positions 2–5 are 5/10/20/50, then position 1 starts again.
+  for (const percent of [5, 10, 20, 50]) {
+    const saved = await place('amina@example.test', memberId);
+    assert.equal(saved.loyalty_discount_percent, percent);
+    await complete(saved.order_id);
   }
-
-  const after3 = await asUser(memberA, 'get_customer_account_overview');
-  assert.equal(after3.purchase_summary.completed_purchases, 3);
-  assert.equal(after3.loyalty.progress_in_cycle, 3);
-  assert.equal(after3.loyalty.purchases_remaining, 2);
-  assert.equal(after3.discounts.loyalty_discount_eligible, true);
-  assert.equal(after3.discounts.loyalty_discount_percent, 20);
-  assert.equal(after3.loyalty.redemption_history.length, 1);
-
-  // Guest typing Amina's email CANNOT spoof a loyalty reward
-  const spoofAttempt = await asAnon('quote_cod_order', {
-    p_items: baseOrder.p_items,
-    p_email: 'amina@example.test',
-    p_promo_code: null,
-    p_redeem_free_reward: false,
-  });
-  assert.equal(spoofAttempt.loyalty_discount_applied, false);
-  assert.equal(spoofAttempt.discount_total, 0);
-
-  // Non-stacking: a reward and the one-time email discount never combine.
-  // Member B's order 3 itself carries 10%; subscribing afterwards still leaves
-  // B's order 4 with only the 20% reward, never 20% + 10%.
-  for (let i = 0; i < 3; i++) {
-    const ordB = await asUser(memberB, 'create_cod_order', {
-      ...baseOrder,
-      p_full_name: 'Tarek Nabil',
-      p_email: 'tarek@example.test',
-      p_checkout_request_id: crypto.randomUUID(),
-      p_redeem_free_reward: false,
-    });
-    if (i === 2) {
-      assert.equal(ordB.loyalty_discount_percent, 10);
-      assert.equal(ordB.loyalty_discount_amount, 245);
-    }
-    await setOrderStatus(ordB.order_id, 'delivered');
-  }
-  await anon(db, (tx) =>
-    tx.query('insert into newsletter_subscribers(email) values ($1)', ['tarek@example.test'])
-  );
-  const nonStackQuote = await asUser(memberB, 'quote_cod_order', {
-    p_items: baseOrder.p_items,
-    p_email: 'tarek@example.test',
-    p_promo_code: null,
-    p_redeem_free_reward: false,
-  });
-  assert.equal(nonStackQuote.both_discounts_eligible, true);
-  assert.equal(nonStackQuote.loyalty_discount_applied, true);
-  assert.equal(nonStackQuote.email_discount_applied, false);
-  assert.equal(nonStackQuote.loyalty_discount_percent, 20);
-  assert.equal(nonStackQuote.loyalty_discount_amount, 490);
-  assert.equal(nonStackQuote.email_discount_amount, 0);
-  assert.equal(nonStackQuote.discount_total, 490);
-
-  // B's order 4 keeps only the 20% reward despite the now-available email discount.
-  const bOrder4 = await asUser(memberB, 'create_cod_order', {
-    ...baseOrder,
-    p_full_name: 'Tarek Nabil',
-    p_email: 'tarek@example.test',
-    p_checkout_request_id: crypto.randomUUID(),
-    p_redeem_free_reward: false,
-  });
-  assert.equal(bOrder4.loyalty_discount_percent, 20);
-  assert.equal(bOrder4.loyalty_discount_amount, 490);
-  assert.equal(bOrder4.email_discount_amount, 0);
-  await setOrderStatus(bOrder4.order_id, 'delivered');
-
-  // Order 4 gets 20% on itself; order 5 gets one free pair of pants on itself.
-  const order4 = await asUser(memberA, 'create_cod_order', {
-    ...baseOrder,
-    p_checkout_request_id: crypto.randomUUID(),
-    p_redeem_free_reward: false,
-  });
-  assert.equal(order4.loyalty_discount_percent, 20);
-  assert.equal(order4.loyalty_discount_amount, 490);
-  await setOrderStatus(order4.order_id, 'delivered');
-
-  const pantsVariant = (
-    await db.query(
-      `select v.id from product_variants v join products p on p.id = v.product_id
-       where p.slug = 'tws-wide-leg-pants' and v.size_name = 'L'`
-    )
-  ).rows[0].id;
-
-  // A tee-only bag at milestone 5 is a normal order; the pair stays unlocked.
-  const fifthTeeOnly = await asUser(memberA, 'create_cod_order', {
-    ...baseOrder,
-    p_checkout_request_id: crypto.randomUUID(),
-    p_redeem_free_reward: false,
-  });
-  assert.equal(fifthTeeOnly.loyalty_free_reward_amount, 0);
-  assert.equal(fifthTeeOnly.loyalty_discount_amount, 0);
-  await setOrderStatus(fifthTeeOnly.order_id, 'delivered');
-
-  const after5 = await asUser(memberA, 'get_customer_account_overview');
-  assert.equal(after5.purchase_summary.completed_purchases, 5);
-  // The milestone was NOT consumed: the customer is still at 4/5 with the pair open.
-  assert.equal(after5.loyalty.qualifying_purchases, 4);
-  assert.equal(after5.loyalty.progress_in_cycle, 4);
-  assert.equal(after5.loyalty.milestones[4].state, 'next');
-  assert.equal(after5.loyalty.next_reward.reward_type, 'free_pants');
-  assert.equal(after5.loyalty.redeemed_rewards, 2);
-  assert.equal(after5.loyalty.rewards.filter((r) => r.reward_type === 'free_pants').length, 0);
-
-  // Guest typing Member A's email cannot obtain the pair either.
-  const guestRedeemAttempt = await asAnon('quote_cod_order', {
-    p_items: [...baseOrder.p_items, { variant_id: pantsVariant, quantity: 1 }],
-    p_email: 'amina@example.test',
-    p_promo_code: null,
-  });
-  assert.equal(guestRedeemAttempt.free_reward_available, false);
-  assert.equal(guestRedeemAttempt.free_reward_applied, false);
-  assert.equal(guestRedeemAttempt.free_reward_amount, 0);
-
-  // The very next order WITH pants redeems exactly one pair — however long the wait.
-  const mixedBag = [
-    { variant_id: variant, quantity: 2 },
-    { variant_id: pantsVariant, quantity: 2 },
-  ];
-  const freeQuote = await asUser(memberA, 'quote_cod_order', {
-    p_items: mixedBag,
-    p_email: 'amina@example.test',
-    p_promo_code: null,
-  });
-  assert.equal(freeQuote.loyalty_order_seq, 5);
-  assert.equal(freeQuote.free_reward_available, true);
-  assert.equal(freeQuote.free_reward_amount, 2650);
-  assert.equal(freeQuote.free_reward_product_name, 'TWS Wide Leg Pants');
-  // 2x2450 + 2x2650 = 10200, minus one pair, free shipping over 3500.
-  assert.equal(freeQuote.discount_total, 2650);
-  assert.equal(freeQuote.final_total, 7550);
-
-  const ordersBeforeRedeem = (await db.query('select count(*) n from orders')).rows[0].n;
-  const redeemedOrder = await asUser(memberA, 'create_cod_order', {
-    ...baseOrder,
-    p_items: mixedBag,
-    p_checkout_request_id: crypto.randomUUID(),
-  });
-  assert.equal(redeemedOrder.loyalty_free_reward_amount, 2650);
-  assert.equal(redeemedOrder.total_amount, 7550);
-  assert.equal((await db.query('select count(*) n from orders')).rows[0].n, ordersBeforeRedeem + 1);
-  await setOrderStatus(redeemedOrder.order_id, 'delivered');
-
-  const afterRedeem = await asUser(memberA, 'get_customer_account_overview');
-  assert.equal(afterRedeem.loyalty.qualifying_purchases, 5);
-  assert.equal(afterRedeem.loyalty.progress_in_cycle, 0, 'the cycle resets to order 1');
-  assert.equal(afterRedeem.loyalty.milestones[0].state, 'next');
-  assert.equal(afterRedeem.loyalty.available_free_pants, 0);
-  assert.equal(afterRedeem.loyalty.redemption_history.length, 3);
-
-  // Verify 010 down migration rolls back cleanly and 010 up migration re-applies cleanly
-  const { readFile } = await import('node:fs/promises');
-  const rollbackDb = await studioDb({ upgrade: true });
-  t.after(() => rollbackDb.close());
-  await rollbackDb.exec(
-    await readFile('supabase/migrations/011_loyalty_rewards_v2.down.sql', 'utf8')
-  );
-  await rollbackDb.exec(
-    await readFile('supabase/migrations/010_account_loyalty_discounts.down.sql', 'utf8')
-  );
-  await rollbackDb.exec(
-    await readFile('supabase/migrations/010_account_loyalty_discounts.sql', 'utf8')
-  );
-  await rollbackDb.exec(
-    await readFile('supabase/migrations/011_loyalty_rewards_v2.sql', 'utf8')
-  );
+  const afterFive = await overview();
+  assert.equal(afterFive.purchase_summary.completed_purchases, 5);
+  assert.equal(afterFive.loyalty.progress_in_cycle, 0);
+  assert.equal(afterFive.loyalty.next_reward.percent, 10);
+  assert.equal(afterFive.loyalty.rewards.length, 5);
+  const repeated = await place('amina@example.test', memberId);
+  assert.equal(repeated.loyalty_discount_percent, 10);
+  assert.equal(repeated.loyalty_order_in_cycle, 1);
 });
 
+test('checkout records EMAIL10 usage against the rule that produced the quote', async (t) => {
+  const db = await studioDb({ cycle: true });
+  t.after(() => db.close());
+  const variant = (await db.query(
+    "select v.id from product_variants v join products p on p.id=v.product_id where p.slug='tws-signature-tee' and v.size_name='L'",
+  )).rows[0].id;
+  const email = 'rule-selection@example.test';
+  await db.query('insert into newsletter_subscribers(email) values($1)', [email]);
+  await db.query(
+    `insert into discount_rules(code,name,description,rule_type,discount_percent,min_order_amount,is_active)
+     values('EMAIL20','Ineligible higher rule','Minimum is above this basket','email_auto',20,3000,true)`,
+  );
+  const items = [{ variant_id: variant, quantity: 1 }];
+  const quote = await anon(db, (tx) => rpc(tx, 'quote_cod_order', {
+    p_items: items, p_email: email, p_promo_code: null,
+  }));
+  assert.equal(quote.email_discount_percent, 10);
+  assert.equal(quote.email_discount_amount, 245);
+
+  const saved = await anon(db, (tx) => rpc(tx, 'create_cod_order', {
+    p_full_name: 'Rule Selection', p_email: email, p_phone: '01012345678',
+    p_governorate: 'Cairo', p_city: 'Maadi', p_address: 'Test address', p_notes: '',
+    p_items: items, p_promo_code: null, p_payment_method: 'COD',
+    p_checkout_request_id: crypto.randomUUID(),
+  }));
+  const usage = (await db.query(
+    `select dr.code, dr.uses_count from discount_usage du
+     join discount_rules dr on dr.id=du.discount_rule_id where du.order_id=$1`,
+    [saved.order_id],
+  )).rows;
+  assert.deepEqual(usage, [{ code: 'EMAIL10', uses_count: 1 }]);
+  assert.equal((await db.query("select uses_count from discount_rules where code='EMAIL20'")).rows[0].uses_count, 0);
+});

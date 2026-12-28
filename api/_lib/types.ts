@@ -92,8 +92,6 @@ export interface EmailOrder {
   applied_promo_code: string | null;
   loyalty_discount_amount?: number;
   loyalty_discount_percent?: number;
-  loyalty_free_reward_amount?: number;
-  loyalty_free_reward_product_name?: string | null;
   loyalty_seq?: number | null;
   total_amount: number;
   status: string;
