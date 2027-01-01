@@ -8,6 +8,19 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await db?.close();
 });
+// The approved bottom invitation is exercised in loyalty-popup.spec.mjs. The
+// storefront suite dismisses it up front so a fixed sheet can never intercept a
+// click target; the announcement bar stays visible, exactly as it does for a
+// shopper who skips the sheet.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    try {
+      window.localStorage.setItem('tws_loyalty_popup_dismissed_v2', '1');
+    } catch {
+      /* storage disabled */
+    }
+  });
+});
 // Only HTTP routing is substituted. Each confirmed order and subscription
 // below can be read back independently from a fresh SQL query.
 async function transport(page, database = db) {

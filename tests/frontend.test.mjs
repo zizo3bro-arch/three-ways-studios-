@@ -28,6 +28,12 @@ test('frontend: order tracking, fixed loyalty cycle, discount UI, catalog, and p
   const { SiteSettingsProvider } = await vite.ssrLoadModule('/src/context/SiteSettingsContext.tsx');
   const { WishlistProvider } = await vite.ssrLoadModule('/src/context/WishlistContext.tsx');
   const { UIProvider } = await vite.ssrLoadModule('/src/context/UIContext.tsx');
+  const { CustomerAuthProvider: AccountAuthProvider } = await vite.ssrLoadModule(
+    '/src/context/CustomerAuthContext.tsx'
+  );
+  const { LoyaltyPromoProvider } = await vite.ssrLoadModule(
+    '/src/context/LoyaltyPromoContext.tsx'
+  );
   const { ProductPlate } = await vite.ssrLoadModule('/src/components/shop/ProductPlate.tsx');
 
   // 1. Verify all 4 required Order Tracking stages map accurately
@@ -203,7 +209,15 @@ test('frontend: order tracking, fixed loyalty cycle, discount UI, catalog, and p
             React.createElement(
               UIProvider,
               null,
-              React.createElement(CustomerAuthProvider, null, React.createElement(AccountPage))
+              React.createElement(
+                AccountAuthProvider,
+                null,
+                React.createElement(
+                  LoyaltyPromoProvider,
+                  null,
+                  React.createElement(AccountPage)
+                )
+              )
             )
           )
         )
@@ -213,11 +227,11 @@ test('frontend: order tracking, fixed loyalty cycle, discount UI, catalog, and p
   // Signed out, the page states what the card is and the exact ladder, without
   // pretending anyone has progress.
   assert.match(accountHtml, /Sign in to see your rewards card\./);
-  assert.match(accountHtml, /10% \/ 5% \/ 10% \/ 20% \/ 50%/);
+  assert.match(accountHtml, /10% \/ 15% \/ 20% \/ 25% \/ 30%/);
   assert.match(accountHtml, /Only delivered orders with confirmed payment count/);
   assert.match(accountHtml, /10% off/);
   assert.match(accountHtml, /20% off/);
-  assert.match(accountHtml, /50% off/);
+  assert.match(accountHtml, /30% off/);
   assert.match(accountHtml, /acct-ladder--signout/);
   assert.doesNotMatch(accountHtml, /free pair|free pants|One pair free/i);
   // An unauthenticated visitor is never shown somebody else's progress numbers.
@@ -313,7 +327,7 @@ test('frontend: order tracking, fixed loyalty cycle, discount UI, catalog, and p
 
   // Checkout and account copy describe only the fixed percentage cycle.
   const checkoutSource = await readFile('src/pages/CheckoutPage.tsx', 'utf8');
-  assert.match(checkoutSource, /10% off your first order, then 5% \/ 10% \/ 20% \/ 50%/);
+  assert.match(checkoutSource, /LOYALTY_LADDER_THEN/);
   assert.doesNotMatch(checkoutSource, /p_redeem_free_reward|free[_ -]reward|free pair|free pants/i);
 
   const accountSource = await readFile('src/components/account/CustomerAccountBody.tsx', 'utf8');
@@ -387,4 +401,128 @@ test('frontend: order tracking, fixed loyalty cycle, discount UI, catalog, and p
   assert.doesNotMatch(accountSource, /unlockedFromProgress/);
   assert.doesNotMatch(accountSource, /progressCount\s*=\s*[0-9]/);
   assert.doesNotMatch(accountSource, /progress=\{[0-9]/);
+});
+
+test('frontend: approved announcement bar and bottom loyalty sheet', async (t) => {
+  const vite = await createServer({
+    server: { middlewareMode: true },
+    appType: 'custom',
+    logLevel: 'silent',
+    resolve: { alias: { 'react-router-dom': 'react-router' } },
+    ssr: { external: ['react', 'react-dom'] },
+  });
+  t.after(() => vite.close());
+  const { MemoryRouter } = await vite.ssrLoadModule('react-router');
+  const { CustomerAuthProvider } = await vite.ssrLoadModule('/src/context/CustomerAuthContext.tsx');
+  const { LoyaltyPromoProvider } = await vite.ssrLoadModule('/src/context/LoyaltyPromoContext.tsx');
+  const { LoyaltyAnnouncementBar } = await vite.ssrLoadModule(
+    '/src/components/loyalty/LoyaltyAnnouncementBar.tsx'
+  );
+
+  // ——— the single ladder shared by copy and the server helpers ———
+  const ladder = await vite.ssrLoadModule('/src/lib/loyalty.ts');
+  assert.deepEqual([...ladder.LOYALTY_LADDER_PERCENTS], [10, 15, 20, 25, 30]);
+  assert.equal(ladder.LOYALTY_CYCLE_LENGTH, 5);
+  assert.equal(ladder.LOYALTY_LADDER_SLASH, '10% / 15% / 20% / 25% / 30%');
+  assert.equal(
+    ladder.LOYALTY_LADDER_THEN,
+    '10% off your first order, then 15% / 20% / 25% / 30%.'
+  );
+  assert.deepEqual(
+    [1, 2, 3, 4, 5, 6, 7].map((position) => ladder.loyaltyPercentForPosition(position)),
+    [10, 15, 20, 25, 30, 10, 15]
+  );
+  assert.deepEqual(
+    ladder.LOYALTY_LADDER_STEPS.map((step) => step.reward),
+    ['10% off', '15% off', '20% off', '25% off', '30% off']
+  );
+
+  // ——— announcement bar markup ———
+  const barHtml = renderToStaticMarkup(
+    React.createElement(
+      MemoryRouter,
+      { initialEntries: ['/shop'] },
+      React.createElement(
+        CustomerAuthProvider,
+        null,
+        React.createElement(LoyaltyPromoProvider, null, React.createElement(LoyaltyAnnouncementBar))
+      )
+    )
+  );
+  assert.match(barHtml, /data-testid="loyalty-announcement-bar"/);
+  assert.match(barHtml, /10% OFF when you activate your card\./);
+  assert.match(barHtml, /href="\/account"/);
+  assert.match(barHtml, /loyalty-bar-icon/);
+  // No close control and no separator furniture: the strip only ends with a card.
+  assert.doesNotMatch(barHtml, /aria-label="Close/i);
+  assert.doesNotMatch(barHtml, /loyalty-bar-separator/);
+
+  const barSource = await readFile('src/components/loyalty/LoyaltyAnnouncementBar.tsx', 'utf8');
+  // Hidden only by a server-confirmed membership, never by local dismissal.
+  assert.match(barSource, /const visible = !authLoading && !checking && !memberActive;/);
+  assert.doesNotMatch(barSource, /popupDismissed/);
+  assert.match(barSource, /tws-has-announcement/);
+
+  // ——— bottom sheet markup and behaviour ———
+  const sheetSource = await readFile('src/components/loyalty/LoyaltyPopup.tsx', 'utf8');
+  assert.match(sheetSource, /UNLOCK YOUR <span>REWARDS<\/span>/);
+  assert.match(
+    sheetSource,
+    /Join our Loyalty Program and get huge discounts with every order\./
+  );
+  assert.match(sheetSource, /ACTIVATE YOUR LOYALTY CARD/);
+  // The CTA and the bar both open the existing Customer Account page.
+  assert.match(sheetSource, /to="\/account"/);
+  // Both supplied card faces are shown together, artwork preserved.
+  assert.match(sheetSource, /\/images\/loyalty-card-back\.png/);
+  assert.match(sheetSource, /\/images\/loyalty-card-front\.png/);
+  assert.match(sheetSource, /width=\{1344\}\s+height=\{788\}/);
+  assert.match(sheetSource, /width=\{1343\}\s+height=\{781\}/);
+  // The retired order-by-order table and "new card" copy are gone.
+  assert.doesNotMatch(sheetSource, /After Order 5|New Card|new card/i);
+  assert.doesNotMatch(sheetSource, /LADDER|ladder-table|milestone/i);
+  // The old in-popup email activation form is retired in favour of the account.
+  assert.doesNotMatch(sheetSource, /activateLoyaltyMembership|loyalty-popup-form|<form/);
+  // A real membership hides it; a click does not.
+  assert.match(sheetSource, /memberActive \|\| popupDismissed/);
+
+  const css = await readFile('src/index.css', 'utf8');
+  // Burgundy strip, ivory sheet anchored to the bottom edge.
+  assert.match(css, /\.loyalty-bar \{[^}]*background: #8a0417/s);
+  assert.match(css, /\.loyalty-sheet \{[^}]*inset: auto 0 0/s);
+  assert.match(css, /\.loyalty-sheet \{[^}]*background: #f7efe4/s);
+  assert.match(css, /@keyframes loyalty-sheet-in \{\s*from \{\s*transform: translate3d\(0, 104%, 0\)/);
+  assert.match(css, /border-radius: 22px 22px 0 0/);
+  assert.match(css, /env\(safe-area-inset-bottom\)/);
+  assert.match(css, /\.loyalty-sheet-card--artwork \{[^}]*transform: rotate\(-6\.5deg\)/s);
+  assert.match(css, /\.loyalty-sheet-card--wordmark \{[^}]*transform: rotate\(6\.5deg\)/s);
+  assert.match(css, /html\.tws-has-announcement \{\s*--announce-height: 42px;/);
+  // The strip must move the fixed masthead and the page offset together.
+  assert.match(css, /--header: calc\(var\(--nav-height\) \+ var\(--announce-height\)\)/);
+  assert.match(css, /\.masthead \{\s*position: fixed;\s*inset: var\(--announce-height\) 0 auto;/);
+  assert.match(css, /prefers-reduced-motion: reduce[^}]*\.loyalty-sheet/s);
+
+  // ——— no surface still prints a retired percentage ———
+  for (const file of [
+    'src/components/account/CustomerAccountBody.tsx',
+    'src/components/account/LoyaltyCard.tsx',
+    'src/components/admin/AdminCustomersTab.tsx',
+    'src/components/admin/AdminLoyaltyProgrammePanel.tsx',
+    'src/pages/CheckoutPage.tsx',
+    'src/components/loyalty/LoyaltyPopup.tsx',
+    'src/types/database.ts',
+  ]) {
+    const text = await readFile(file, 'utf8');
+    assert.doesNotMatch(text, /percent_5\b/, `${file} still uses the retired percent_5 reward type`);
+    assert.doesNotMatch(text, /percent_50\b/, `${file} still uses the retired percent_50 reward type`);
+    assert.doesNotMatch(
+      text,
+      /5% \/ 10% \/ 20% \/ 50%|10% \/ 5% \/ 10% \/ 20% \/ 50%/,
+      `${file} still prints the retired ladder`
+    );
+  }
+  const appSource = await readFile('src/App.tsx', 'utf8');
+  assert.match(appSource, /<LoyaltyPromoProvider>/);
+  assert.match(appSource, /<LoyaltyAnnouncementBar \/>/);
+  assert.match(appSource, /<LoyaltyPopup \/>/);
 });

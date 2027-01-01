@@ -189,13 +189,13 @@ test('account page: the supplied card, the flip, and 2/5 → 3/5 → 4/5 progres
   await expect(page.getByTestId('loyalty-card-3d')).toHaveAttribute('data-side', 'front', { timeout: 6000 });
   await page.screenshot({ path: '.verify/account-3-of-5.png', fullPage: true });
 
-  // 4/5 — the fifth-position 50% reward is next.
+  // 4/5 — the fifth-position 30% reward is next.
   const fourth = await placeOrder(db);
   await deliver(db, fourth.order_id);
   await page.reload();
   await expect(page.getByTestId('loyalty-progress-line')).toContainText('4/5');
-  await expect(page.getByTestId('loyalty-remaining-copy')).toContainText('50% off');
-  // Circle five shows the next 50% reward, not another checkmark.
+  await expect(page.getByTestId('loyalty-remaining-copy')).toContainText('30% off');
+  // Circle five shows the next 30% reward, not another checkmark.
   await expect(page.getByTestId('loyalty-circle-5')).toHaveClass(/is-ready/);
   await expect(page.getByTestId('loyalty-card-3d')).toHaveAttribute('data-side', 'front', { timeout: 6000 });
   await page.screenshot({ path: '.verify/account-4-of-5.png', fullPage: true });

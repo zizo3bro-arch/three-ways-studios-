@@ -16,11 +16,18 @@ import {
 } from 'lucide-react';
 import { useCart } from '../../context/CartContext';
 import { useCustomerAuth } from '../../context/CustomerAuthContext';
+import { useLoyaltyPromo } from '../../context/LoyaltyPromoContext';
 import { useWishlist } from '../../context/WishlistContext';
 import { useCatalog } from '../../hooks/useCatalog';
 import { useContentBlock } from '../../context/SiteSettingsContext';
-import { fetchCustomerAccountOverview, subscribeNewsletter, trackOrder } from '../../lib/api';
+import {
+  activateLoyaltyMembership,
+  fetchCustomerAccountOverview,
+  subscribeNewsletter,
+  trackOrder,
+} from '../../lib/api';
 import { formatEGP } from '../../lib/format';
+import { LOYALTY_LADDER_SLASH, LOYALTY_LADDER_STEPS } from '../../lib/loyalty';
 import type {
   CustomerAccountOverview,
   LoyaltyRewardType,
@@ -39,13 +46,9 @@ type LookupState =
 type AuthMode = 'register' | 'signin';
 
 /** The merchant's fixed five-order ladder, used for plain-language copy. */
-const LADDER: Array<{ order: number; label: string; reward: string }> = [
-  { order: 1, label: 'Order 1', reward: '10% off' },
-  { order: 2, label: 'Order 2', reward: '5% off' },
-  { order: 3, label: 'Order 3', reward: '10% off' },
-  { order: 4, label: 'Order 4', reward: '20% off' },
-  { order: 5, label: 'Order 5', reward: '50% off' },
-];
+const LADDER: Array<{ order: number; label: string; reward: string }> = LOYALTY_LADDER_STEPS.map(
+  (step) => ({ order: step.position, label: step.label, reward: step.reward })
+);
 
 interface CustomerAccountBodyProps {
   mode: 'panel' | 'page';
@@ -72,6 +75,13 @@ export function CustomerAccountBody({
     signIn,
     signOut,
   } = useCustomerAuth();
+  // Persistent card state: a real membership row, never a local click.
+  const {
+    memberActive,
+    checking: membershipChecking,
+    refresh: refreshMembership,
+    markActivated,
+  } = useLoyaltyPromo();
   const { isWishlisted, toggleWishlist } = useWishlist();
   const { products } = useCatalog();
 
@@ -84,6 +94,8 @@ export function CustomerAccountBody({
   const [authFeedback, setAuthFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [discountPending, setDiscountPending] = useState(false);
   const [discountNotice, setDiscountNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [activationPending, setActivationPending] = useState(false);
+  const [activationNotice, setActivationNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   const [overview, setOverview] = useState<CustomerAccountOverview | null>(null);
   const [overviewLoading, setOverviewLoading] = useState(false);
@@ -261,6 +273,36 @@ export function CustomerAccountBody({
     });
   };
 
+  /**
+   * Registers the signed-in account's card. Registration normally creates the
+   * membership automatically; this is the explicit fallback for an account whose
+   * card is still missing, and it is the only place the storefront calls the
+   * activation RPC now that the popup sends shoppers here.
+   */
+  const handleActivateCard = async () => {
+    if (activationPending || !customer?.email) return;
+    setActivationNotice(null);
+    setActivationPending(true);
+    const result = await activateLoyaltyMembership(customer.email);
+    setActivationPending(false);
+    if (!result.ok || !result.result) {
+      setActivationNotice({
+        ok: false,
+        text: result.message || 'Your card could not be activated. Please try again.',
+      });
+      return;
+    }
+    markActivated();
+    await refreshMembership();
+    await loadOverview();
+    setActivationNotice({
+      ok: true,
+      text: result.result.already_active
+        ? 'Your Loyalty Card is already active.'
+        : `Your Loyalty Card is active. Your next eligible order is ${result.result.next_position_percent}% off.`,
+    });
+  };
+
   const runLookup = async (event: React.FormEvent) => {
     event.preventDefault();
     const cleanRef = reference.trim();
@@ -324,7 +366,7 @@ export function CustomerAccountBody({
               Sign in to see your rewards card.
             </h2>
             <p className="acct-lede">
-              Your card repeats 10% / 5% / 10% / 20% / 50% off whole orders. Only delivered orders with confirmed payment count.
+              Your card repeats {LOYALTY_LADDER_SLASH} off whole orders. Only delivered orders with confirmed payment count.
             </p>
           </div>
 
@@ -497,6 +539,38 @@ export function CustomerAccountBody({
             >
               {authFeedback.text}
             </p>
+          ) : null}
+
+          {/* ——— 1b. Activation fallback for a registered account ——— */}
+          {!membershipChecking && !memberActive ? (
+            <section className="acct-activate" aria-label="Activate your loyalty card" data-testid="loyalty-activate">
+              <div>
+                <p className="tws-eyebrow text-crimson">Loyalty card</p>
+                <h3 className="acct-activate-title">Activate your loyalty card.</h3>
+                <p className="acct-activate-copy">
+                  Your account is registered but the card is not active yet. Activate it to start
+                  receiving {LOYALTY_LADDER_SLASH} off your eligible orders.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleActivateCard()}
+                disabled={activationPending}
+                className="tws-pill h-11 shrink-0"
+                data-testid="loyalty-activate-button"
+              >
+                {activationPending ? 'Activating…' : 'Activate my card'}
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+              {activationNotice ? (
+                <p
+                  role={activationNotice.ok ? 'status' : 'alert'}
+                  className={['acct-feedback', activationNotice.ok ? 'is-ok' : 'is-error'].join(' ')}
+                >
+                  {activationNotice.text}
+                </p>
+              ) : null}
+            </section>
           ) : null}
 
           {/* ——— 2. Loyalty card — the page's centrepiece ——— */}
