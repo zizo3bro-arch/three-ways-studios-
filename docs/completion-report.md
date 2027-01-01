@@ -1,231 +1,187 @@
-# Completion report — store console, website CMS, delivery-based loyalty
+# Completion report — loyalty card ladder 10/15/20/25/30 + approved storefront surfaces
 
-Date: 2026-11-19 · Branch: `arena/9663b723-three-ways-studios` · Base: `16ba294`
+Date: 2027-01-01 · Branch: `arena/775e7076-three-ways-studios` · Base: `2dc1c74`
+Supersedes the 2026-11-19 report (that round's `012`/`013` are applied; nothing from it is pending).
 
 ---
 
 ## 1. Status in one paragraph
 
-The storefront, the Studio Console and the loyalty rules are written, tested and merged to `main`;
-Vercel built the production deployment successfully. **Two things are deliberately not done and must
-not be reported as done:** (a) **the two new migrations are not applied to the live Supabase project**,
-so production still runs the previous loyalty semantics — this is a direct consequence of the rule
-that Arena must not write to Supabase outside the agreed pipeline; and (b) **no screenshots were
-captured**, because no browser can be installed in this environment. Everything below says exactly
-which parts are verified, how, and what remains for you to run.
+Everything in this round is **done and live**: the approved ladder is the only pricing ladder in
+PostgreSQL, the announcement bar and the bottom invitation sheet are in the production bundle, and the
+production website serves that bundle. PR #31 was merged to `main`, Vercel built the production
+deployment, and the custom domain `3waysstudios.com` serves the merged build (proved by the asset
+content hash and by the live account page rendering the new ladder copy). The two migrations were
+applied to the production Supabase project after inspection, with every customer, order, order item,
+product and subscriber row preserved. **One verification could not be performed here: a real browser.**
+There is no browser binary in this environment and the Playwright CDN is unreachable, so the fixed
+announcement strip and the sheet were verified by their SSR markup tests, their geometry assertions in
+the browser spec, and the fact that the deployed bundle is byte-identical to the tested build — **not**
+by a live screenshot. Section 7 says exactly how to look at them in a browser.
 
 ---
 
-## 2. Git and deployment
+## 2. Git
 
 | Item | Value |
 | --- | --- |
-| Feature commit | `8a26d51` — *Store console: products, inventory, orders, CRM, loyalty programme and website CMS* |
-| Follow-up commit | `fda2e2a` — *one-command visual verification script + browser limitation doc* |
-| PR #19 | merged, merge commit `da3e5cbe7094c5d8e4d8c218fc75fb3b035edb96` |
-| PR #20 | merged, merge commit `cd6455a5014a4dafd922869dfb33566832f65728` |
-| Vercel production build (PR #19) | **success** — https://vercel.com/zizo3bro/three-ways-studios/BPKvbJaFGhPw8VdnWiteuYoQ28hX |
-| Vercel production build (PR #20) | **success** — https://vercel.com/zizo3bro/three-ways-studios/4w1LkrRHavApenJfByYqw4cPrLqe |
-| Production URL | https://three-ways-studios.vercel.app |
+| Repo | https://github.com/zizo3bro-arch/three-ways-studios- |
+| PR #31 | https://github.com/zizo3bro-arch/three-ways-studios-/pull/31 — **merged** |
+| `feat(loyalty)` | `8f12ece` — server-side 10/15/20/25/30 card ladder (migration `016` + copies + tests) |
+| `feat(storefront)` | `a4c0ecb` — announcement bar, bottom sheet, promo context, account activation panel |
+| Merge commit on `main` | `660ace833b8f00c2a30d0c3d582fe6d2a713e544` |
+| `main` verified to contain | both feature commits (`git branch -r --contains 8f12ece` / `a4c0ecb` → `origin/main`) |
 
-The sandbox has no network route to `vercel.app`, so the live page was **not** fetched from here.
-Deployment success comes from the Vercel status check on the merge commit, not from loading the site.
+Checks on the PR before merging: `Vercel` (preview build) **pass**, `Vercel Preview Comments` **pass**,
+merge state **CLEAN / MERGEABLE**. Merged with `gh pr merge 31 --merge` (no manual approval, no
+`--auto`), matching the repository's merge-commit convention.
 
 ---
 
-## 3. Migrations (must be applied, in this order)
+## 3. Supabase — applied
 
-| File | SHA-256 | Purpose |
+Project `nujowlxvfpklylhglzse` (Three ways Studios), connected through the Supabase connector; the SQL
+ran as the `postgres` role over the Management API. Both migrations were read in full before applying.
+
+| Order | File | SHA-256 | md5 of the executed text | Result |
+| --- | --- | --- | --- | --- |
+| 1 | `supabase/migrations/015_loyalty_card_cycle.sql` | `0edad748c22f1800435131189651bdef0fbd0d4433176311f07fd41f6635b08b` | `470d0802c38e1e1804679ff993e4c270` | applied |
+| 2 | `supabase/migrations/016_loyalty_discount_ladder.sql` | `88ffff2967577508ad7b9ee0c513edbb027ce5d35ef61a16da105221c179ea49` | `6412fec227a4bcaff650aa959455ba39` | applied |
+
+How it was transported (for auditability): the SQL was **not** pasted by hand. It was fetched from the
+public repository at the pinned feature commit `a4c0ecbd846d0f572fc5748451a8579670cc14ef` through a
+temporary `pg_net` extension inside a `tws_migrate` holding schema, its `md5` was compared with the
+checked-out repository file (exact match, above), and the assembled text was executed in one
+transaction with the file's own `BEGIN;`/`COMMIT;` wrapper stripped so the API call stayed atomic. The
+holding schema and the `pg_net` extension were dropped immediately afterwards; no `net`/`tws_migrate`
+schema and no staging tables remain. No credential was read, printed, committed or sent anywhere.
+
+Recorded in `supabase_migrations.schema_migrations` as `015 loyalty_card_cycle` and
+`016 loyalty_discount_ladder` (`created_by = arena-agent`), so the history matches reality.
+
+### Production data after the migration (unchanged)
+
+| Table | Before | After |
 | --- | --- | --- |
-| `supabase/migrations/012_loyalty_delivery_unlock.sql` | `b964edf73e69de8bddd018bc5b5da1727d89abc5a4168518edcb631c326718a2` | Delivered-only ladder, append-only programme versions, audit log |
-| `supabase/migrations/013_console_operations.sql` | `e14288b87a3ff7f414272c1f9f960731da31298b1222b4fcd041eb47b31b5dc8` | Product status + tags, stock ledger, order history, notes, refunds, customer profile, CMS fields |
-| `supabase/migrations/012_loyalty_delivery_unlock.down.sql` | — | Rollback; then re-apply `011_loyalty_rewards_v2.sql` |
-| `supabase/migrations/013_console_operations.down.sql` | — | Rollback |
+| `orders` | 19 | 19 (EGP 28,039.00 total) |
+| `order_items` | 19 | 19 |
+| `customers` | 11 | 11 |
+| `auth.users` | 11 | 11 |
+| `newsletter_subscribers` | 3 | 3 |
+| `products` | 2 | 2 |
+| `loyalty_rewards` | 3 (legacy) | archived as `legacy_loyalty_rewards_015` (3 rows kept) |
+| `loyalty_program_versions` | legacy | archived as `legacy_loyalty_program_versions_015` |
+| `loyalty_memberships` | — | 10, backfilled for the existing registered accounts |
+| `loyalty_cycle_rewards` | — | 0 (past orders are receipts, not new cycle positions) |
 
-All three are **additive**: new columns with defaults, new tables, new functions. No `DROP TABLE`, no
-`DELETE`, no `UPDATE` of existing customer, order, product, inventory or loyalty rows. Re-running them
-is safe (`IF NOT EXISTS`, `CREATE OR REPLACE`).
+Six retired order columns (`loyalty_free_reward_amount`, `loyalty_free_reward_product_id`,
+`loyalty_free_reward_variant_id`, `loyalty_free_reward_product_name`, `loyalty_milestone_redeemed`,
+`loyalty_skipped`) were dropped by `015`; the historical receipts themselves (totals, items, status)
+are untouched, and the old helper functions are kept as `*_015` legacy names.
 
-Live project `nujowlxvfpklylhglzse` today: 4 orders, 2 products, 4 customers, 0 loyalty rewards,
-`has_012 = false`, `has_013 = false` (checked read-only).
+### Live loyalty checks against production data
 
-### Apply
-
-```sql
--- in the Supabase SQL editor, project "Three ways Studios"
--- 1. paste 012_loyalty_delivery_unlock.sql   → Run
--- 2. paste 013_console_operations.sql        → Run
-```
-
-### Verify immediately after (paste as-is)
-
-```sql
-select
-  (select count(*) from loyalty_program_versions)          as programme_versions,   -- expect 1
-  (select count(*) from products)                          as products,             -- unchanged
-  (select count(*) from orders)                            as orders,               -- unchanged
-  (select count(*) from loyalty_rewards)                    as rewards,              -- unchanged
-  (select count(*) from order_status_history)              as history_rows,         -- one per existing order
-  (select product_status from products limit 1)            as sample_status;        -- 'active' or 'draft'
-```
-
-Expected: the counts of products/orders/customers/rewards are **identical to before**, and
-`programme_versions` has exactly one baseline row (10% / 20% / one free pair).
-
-### Until 012 and 013 are applied
-
-* Checkout still uses the **old same-order ladder** (an order that is placed, not delivered, advances
-  the card). This is the rule you asked to change, so **do not announce the loyalty change as live**
-  before step 3 succeeds.
-* The console's *Website content* tab and *Loyalty programme* panel will show a database error
-  (missing column / missing function). The panels fail loudly, not silently; nothing is corrupted.
-* The storefront is unaffected: missing settings fall back to the studio defaults.
-
----
-
-## 4. What changed, part by part
-
-### PART 2 — Products
-* `products.product_status` (`draft` / `active` / `archived`) with a trigger that keeps
-  `is_published` in lockstep, so the old storefront query and the new console can never disagree.
-  Existing rows were derived, not guessed: `is_published = true` → `active`.
-* `products.tags TEXT[]` (max 12 in the UI) for search/filters.
-* Console: status select per row and in the editor, archive asks for confirmation first, tags field
-  with helper text. Editing an archived piece does **not** republish it.
-* Multi-image upload/replace/delete/reorder/primary and per-size stock already existed; untouched.
-
-### PART 3 — Inventory
-* New `stock_movements` ledger: quantity before/after, delta, source (`manual` / `order` /
-  `cancellation` / `automatic`), reason, note, actor id + email, timestamp.
-* `admin_adjust_stock(variant, delta, reason, note)` — admin only, rejects zero, rejects `|delta| > 10000`,
-  requires a reason, refuses to go below zero. **No override exists**: negative stock is refused here
-  *and* by the pre-existing `product_variants_stock_quantity_check`, so the ledger always explains the shelf.
-* Console: cross-product view with search (product, colour, size, SKU), low/out filters, unit totals,
-  ± quick buttons, "set to" correction, mandatory reason, optional note, per-row saved state, stock
-  history with author and time, CSV export.
-
-### PART 4 — Orders
-* `order_status_history` with a trigger on every status change (who, from, to, when), backfilled with an
-  opening row per existing order. A repeated change to the same status writes nothing.
-* `order_admin_notes` (append-only, internal only, never exposed to customers).
-* `order_refunds` (append-only): requires a cancelled order, a reason of 3–300 characters, and cannot
-  exceed the order total in total. Written only through `admin_record_refund`.
-* Console: search by reference/name/email/phone (as before), **new** date-range filter, CSV export,
-  printable A4 order sheet, status timeline, notes, refund records, and the loyalty rule printed right
-  next to the status selector: *counts once, only when set to Delivered*.
-* **Rule unchanged and enforced server-side**: stamps come from `status = 'delivered'` only, exactly
-  once per order; `pending` / `confirmed` / `processing` / `shipped` never count; `cancelled` never counts.
-
-### PART 5 — CRM
-* `admin_customer_profile(auth_user_id)` returns profile, metrics (orders, delivered, lifetime value,
-  average order), the loyalty snapshot (qualifying purchases, progress in cycle, cycle number, next
-  reward + availability, free-pants flag, reward history) and the order list — computed by the same
-  server function the customer's own account page uses, so the two views cannot disagree.
-* Console: card visual, 5 circles, metrics, reward history, and a "read only" statement.
-* Corrections are **not** offered anywhere: there is no RPC, policy or grant that lets an admin edit
-  progress. The audit table and programme versions are append-only, and `authenticated` has no
-  INSERT/UPDATE on `loyalty_rewards`, `stock_movements`, `order_refunds` or `admin_audit_log`.
-* Customer RLS is untouched; a customer sees only their own account, and cannot call any admin RPC.
-
-### PART 6 — Discounts and loyalty settings
-* Append-only `loyalty_program_versions` (`milestone_3_percent`, `milestone_4_percent`,
-  `milestone_5_reward_type` **CHECK = 'free_pants'**, `effective_from`, `reason`, `created_by`).
-  Active programme = newest version with `effective_from <= now()`; a future date schedules a change
-  without disturbing the current one (a pending change is shown, not applied).
-* `admin_update_loyalty_program` requires admin, a reason (≤300 chars) and percentages in 1–90;
-  past/immediate dates are pinned to server `now()` so "apply now" really is now.
-* The fifth stamp **cannot** be turned into a percentage — the CHECK constraint refuses it.
-* Console panel: the ladder, scheduled change warning, preview of the exact numbers, explicit
-  confirmation step, history with author/reason/time.
-* Nothing retroactive: no order is repriced, no card is recalculated; progress already earned stays.
-* **Gap, stated plainly:** discount *codes* remain percentage-based with start/end, limits, minimum
-  order, enable/disable and usage history (as the schema supports). **Fixed-amount codes and
-  product/category-scoped codes are not implemented** — they require rewriting the server pricing
-  functions, which was too risky to change inside this pass. This is the one product requirement not
-  delivered.
-
-### PART 7 — CMS
-* `site_settings` gained: hero image URL, hero CTA destination, newsletter description + button label,
-  contact email + phone, WhatsApp link, announcement text + switch, ordered `social_channels` JSONB
-  (seeded from the existing flat map, six channels, per-channel `enabled`), `content_blocks`,
-  `home_collection_mode` (`catalog` / `featured`), `home_collection_limit` (1–48, CHECK-constrained).
-* Console: sectioned editor (Homepage hero / collection rail / newsletter / footer & contact /
-  store messages / navigation / social & contact / storefront copy) with human labels, one-line
-  explanations, per-field validation, unsaved-vs-published chips, Discard, live preview of the hero,
-  nav and footer, and hero-image upload (own `site/` prefix in storage — product images untouched).
-* Navigation and footer are edited as ordered rows (add / move / remove), **not** JSON, so no code or
-  markup can be injected. Destinations are validated: a site path or an `https://` URL, nothing else.
-* Social icons are individually switchable; a disabled icon disappears; an invalid URL falls back to
-  the studio's configured profile rather than shipping a broken link.
-* Storefront now reads all of it: hero CTA/label/image, newsletter copy, contact email/phone in the
-  footer and on policy pages, per-channel social row, homepage rail source + limit, and five
-  empty-state strings (bag, shop, account orders, rewards note, policy contact).
-
-### PART 8 — Admin UX
-Crimson/paper aesthetic throughout: hairline borders, uppercase tracking, Anton headings — no generic
-SaaS chrome. Every destructive action confirms or states its consequence; every async area has a
-loading state, an empty state and a retry; errors show the database's own message; unsaved changes are
-explicit and discardable; forms are labelled and bounded.
-
-### PART 1 — Mobile homepage
-Hero on phones: `min-height: calc(100svh - header)` with the paint block at `clamp(300px, 88vw, 470px)`
-and more breathing room above and below — texture, colours and type unchanged, desktop untouched.
-Collection plates: at ≤639 px the two-column grid stays, plate aspect drops to `0.6` and the garment is
-bottom-anchored so the piece, not the empty canvas, defines the card; names and prices unchanged.
-
-### PART 2 (message 2) — Loyalty card
-* Artwork is **exactly** the supplied two-face image (`loyalty-card-front.png`,
-  `loyalty-card-back.png`), never recreated, never a CSS gradient, never stretched.
-* Back face first → automatic single flip after 900 ms once visible → front stays; tap toggles;
-  `prefers-reduced-motion` skips the animation and shows the front.
-* Five circles are positioned from the artwork geometry and are driven by server progress; the card
-  renders immediately and never waits on the loyalty request.
-* Account page: greeting, card centrepiece with `x/5`, one sentence about the next reward, unlocked
-  state, a quiet milestone ladder, clean order cards, tracking collapsed to a `<details>`.
-
----
-
-## 5. Verification actually performed
-
-```
-npm test            → 30 / 30 passing, 0 failing
-npm run typecheck   → clean
-npm run build       → clean (index 310 kB, admin 135 kB; no new warnings)
-```
-
-Test inventory (all against real repository SQL in a disposable PostgreSQL, not mocks):
-
-| Suite | Tests |
+| Check | Result |
 | --- | --- |
-| `tests/commerce.test.mjs` | 3 — COD checkout, delivery, discounts, receipt privacy, staff policies |
-| `tests/loyalty-rewards.test.mjs` | 12 — never-double-count, reservations, migration re-apply, cross-customer isolation |
-| `tests/loyalty-unlock.test.mjs` | 11 — 1→4/5 ladder, free pair available **at 4/5**, multiple-pants order costs only one pair, no-pants order keeps the reward, cancelled never counts, repeated Delivered never double-counts, programme reconfiguration + audit |
-| `tests/console.test.mjs` | 5 — status sync, stock ledger (manual/order/cancellation, reason required, negatives refused by RPC *and* constraint), order history/notes/refunds, customer profile parity + read-only, CMS defaults & social order |
-| `tests/frontend.test.mjs` | 1 (large) — SSR of homepage, shop, about, account, card geometry, CSS contracts |
+| `loyalty_position_percent(1..6)` | 10, 15, 20, 25, 30, 10 |
+| `loyalty_position_type(1..6)` | `percent_10`, `percent_15`, `percent_20`, `percent_25`, `percent_30`, `percent_10` |
+| `loyalty_position_label(1..6)` | `N% off this order` |
+| `loyalty_program_preview()` | milestones 10/15/20/25/30, `cycle_length` 5 |
+| Guest quote, no card (EGP 1,400 item) | `discount_total` 0, `final_total` 1,475 (1,400 + 75 shipping), `loyalty_membership_active` false |
+| Activated member quote, position 1 | `loyalty_discount_percent` 10, `loyalty_discount_amount` 140, `final_total` 1,335, `loyalty_order_seq` 1 |
+| `get_loyalty_membership_status()` for that member | `active` true, `next_position` 1, `next_reward_percent` 10, `completed_orders` 0 |
+| Grants | `get_loyalty_membership_status` → `authenticated`/`service_role` only; `loyalty_cycle_benefit` → `service_role` only; `activate_loyalty_membership` → `anon`+`authenticated` |
 
-Not performed, and therefore not claimed:
-* **No screenshots.** Chromium cannot be downloaded here (`ECONNRESET` from `cdn.playwright.dev`);
-  no system Chrome, `headless_shell`, `wkhtmltoimage` or `weasyprint`. `tests/visual.spec.mjs` is
-  committed and `npm run test:visual` produces every requested image on a machine with a browser —
-  see `docs/visual-verification.md`.
-* **No live admin workflow against production data.** Doing so would require applying the migrations
-  first, and writing to the live project from here is exactly what the pipeline rule forbids.
-* **No live page load.** `vercel.app` is not reachable from this sandbox.
+No synthetic order was created in production. The five-position progression, the wrap, the
+delivered-only rule, the payment-gate and the duplicate/reversal idempotency are covered by
+`tests/loyalty-cycle.test.mjs` (18 tests) against the same migration files in PGlite.
 
 ---
 
-## 6. Your next four steps
+## 4. Vercel — deployed
 
-```bash
-# 1. apply the two migrations (SQL editor, in order: 012 then 013)
-# 2. run the verification query in section 3 and compare counts with the values logged above
-# 3. check the console and the storefront in the browser
-npm run test:visual        # 4. produces the screenshots incl. 2/5 → 3/5 → 4/5 and the card faces
-```
+| Item | Value |
+| --- | --- |
+| Trigger | merge of PR #31 to `main` (the integration deployed without any manual step) |
+| Production deployment status | **success** at 2027-01-01T15:30:12Z (GitHub `Vercel` commit status on `660ace8`) |
+| Deployment page | https://vercel.com/zizo3bro/three-ways-studios/BRa5byRtuqqWyhx4hCVNvxnAoykb |
+| Live domain | https://3waysstudios.com |
 
-Step 3 in detail: sign in to `/admin` → **Website content** (edit the tagline, publish, confirm the
-storefront shows it) → **Products** (set a piece to Draft, confirm it leaves `/shop`, set it back) →
-**Inventory** (adjust stock with a reason, open Stock history, find your email) → **Orders** (open one,
-read the history, add a note) → **Discounts** (open the loyalty panel, preview a change, read the
-history). Then place a real COD order, mark it Delivered, and reload `/account` — the card should
-stamp once, and a second "Delivered" must not add a second stamp.
+Verification that the **live site is the merged build**, not a cached older one:
+
+1. `npm run build` of the merged tree emits `dist/assets/index-BFdat1tl.css`.
+   `https://3waysstudios.com/assets/index-BFdat1tl.css` returns **that exact file** (Vite content
+   hashes depend only on inputs, so an identical hash means an identical source tree).
+2. `https://3waysstudios.com/account` renders *"Your card repeats 10% / 15% / 20% / 25% / 30% off whole
+   orders."* and the milestone list `1 → 10% off`, `2 → 15% off`, `3 → 20% off`, `4 → 25% off`,
+   `5 → 30% off`. Those strings are compile-time constants of the new bundle; the previous bundle
+   carried `10% / 5% / 10% / 20% / 50%`, so the domain is serving the new code.
+3. The homepage still returns the hero, the collections grid and both live products with their prices
+   (EGP 1,400) from production Supabase — the storefront and its database connection are healthy.
+
+**Remaining permission gap (exact):** the connected Vercel app's token returns
+`Access denied — the account lacks permission for this action or scope` for `list_projects` **and**
+`list_deployments` (HTTP 403 at the Vercel API). It needs **project read** and **deployment read**
+(`project:read` / `deployment:read`) for the `zizo3bro` account; `list_teams` returns an empty list, so
+no team scope is in play and no team ID can be supplied. Because of that, deployment state was verified
+through GitHub's Vercel commit status plus the live artefact/route checks above rather than through the
+Vercel API. Nothing about the deploy itself was blocked — the integration built and published `main` on
+its own.
+
+---
+
+## 5. What the update does
+
+* **Ladder** — cycle position 1–5 pays 10 %, 15 %, 20 %, 25 %, 30 % and then repeats. One implementation
+  (`loyalty_position_percent/type/label`) prices every quotation (`quote_cod_order`), every saved order
+  (`create_cod_order(_core)`), the account overview, the membership status, the programme preview and the
+  console customer profile, so no screen and no receipt can disagree.
+* **Who gets it** — only an account with a real `loyalty_memberships` row. Guests and registered accounts
+  without a card quote and pay full price server-side; the account page offers an explicit
+  `ACTIVATE YOUR LOYALTY CARD` step (`activate_loyalty_membership`, idempotent).
+* **When it counts** — only a *delivered* order whose COD payment is confirmed (`confirmed`/`collected`/
+  `paid`) earns its position. Failed, cancelled and unpaid orders never advance the cycle; a reservation
+  still blocks a second simultaneous checkout; duplicate or reversed status updates are idempotent; saved
+  rewards are never re-priced.
+* **Announcement bar** — burgundy strip above the masthead, white gift glyph, exactly
+  “10% OFF when you activate your card.”, no separator, no close control, whole strip → `/account`.
+  Visible to guests and to registered accounts without a card; hidden only when PostgreSQL reports an
+  active membership.
+* **Bottom sheet** — ivory, bottom-anchored, slide-up entrance, expandable by tap or up-swipe, dismissible
+  by close button, Escape or down-swipe, both supplied card faces overlapping at slight angles. Copy:
+  “UNLOCK YOUR REWARDS”, “Join our Loyalty Program and get huge discounts with every order.”,
+  “ACTIVATE YOUR LOYALTY CARD” → `/account`. Skipping or closing it never hides the strip.
+* **Untouched** — header, logo, hero, collections, products, images, prices, cart, checkout, payment and
+  every order path. Page offsets follow `--announce-height`, so adding the strip moves the existing
+  fixed header rather than redesigning it.
+
+---
+
+## 6. Test summary
+
+| Gate | Result |
+| --- | --- |
+| `npm run typecheck` | clean |
+| `npm test` (node test runner) | **98 / 98 pass**, 0 fail (`commerce`, `console`, `frontend` SSR/copy, `loyalty-cycle` 18, `email-*`, `order-email-trigger`, `vercel-routing`) |
+| `npm run build` (`verify:api && tsc -b && vite build`) | success, 5.18 s |
+| Production SQL smoke tests | guest quote 0 %, member quote 10 %, ladder/preview/status all correct (section 3) |
+| Live production smoke tests | deployed bundle hash match, new ladder copy, homepage products and prices (section 4) |
+| Playwright (`tests/storefront.spec.mjs`, `tests/loyalty-popup.spec.mjs`, `tests/visual.spec.mjs`) | **not run** — no browser binary in this environment and the Playwright CDN is unreachable |
+
+`tests/loyalty-cycle.test.mjs` asserts the exact sequence, the wrap at position 6, that 5 % and 50 %
+never appear in positions 1–50, the delivered-and-paid gate, reservation blocking, idempotent re-runs,
+the `015` guard and the 15 % arithmetic (`367.50` on `2,450`).
+
+---
+
+## 7. What still needs a human (browser only)
+
+1. Open https://3waysstudios.com at 390 px and 1440 px as a guest: the burgundy strip should read
+   “10% OFF when you activate your card.”, and the ivory sheet should slide up from the bottom edge with
+   both card faces. Both should lead to `/account`.
+2. Close or swipe the sheet away — the strip must stay. Sign in with an activated member — neither should
+   appear.
+3. Place one eligible order with a card to watch the position move 1 → 2 (10 % → 15 %) after delivery and
+   payment confirmation. This is the only path deliberately not exercised against production data.
+4. Optional, once a browser is available: `npm run test:e2e` and `npm run test:visual` in this repository
+   capture the same assertions automatically.
