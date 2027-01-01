@@ -45,10 +45,11 @@ interface CustomerProfileSnapshot {
 }
 
 const REWARD_NAMES: Record<string, string> = {
-  percent_5: '5% off',
   percent_10: '10% off',
+  percent_15: '15% off',
   percent_20: '20% off',
-  percent_50: '50% off',
+  percent_25: '25% off',
+  percent_30: '30% off',
 };
 
 interface AdminCustomersTabProps {

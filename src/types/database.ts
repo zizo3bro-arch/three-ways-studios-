@@ -353,7 +353,12 @@ export interface CustomerOrderHistoryItem extends TrackedOrderData {
   is_cancelled: boolean;
 }
 
-export type LoyaltyRewardType = 'percent_5' | 'percent_10' | 'percent_20' | 'percent_50';
+export type LoyaltyRewardType =
+  | 'percent_10'
+  | 'percent_15'
+  | 'percent_20'
+  | 'percent_25'
+  | 'percent_30';
 
 export interface LoyaltyActivationResult {
   activated: boolean;
@@ -369,6 +374,26 @@ export interface LoyaltyActivationResult {
 }
 
 export type LoyaltyRewardStatus = 'reserved' | 'redeemed' | 'released';
+
+/** Server answer to `get_loyalty_membership_status()` for the signed-in account.
+ * The storefront hides the activation promotion only on `active === true`, never
+ * on a local click or a stored flag. */
+export interface LoyaltyMembershipStatus {
+  /** A real `loyalty_memberships` row exists for this account. */
+  active: boolean;
+  /** The account may still activate a card (no membership yet). */
+  eligible: boolean;
+  email: string | null;
+  membership_id?: string | null;
+  completed_orders?: number;
+  progress_in_cycle?: number;
+  next_position?: number | null;
+  next_reward_type?: LoyaltyRewardType | null;
+  next_reward_percent?: number | null;
+  next_reward_available?: boolean;
+  first_order_reward_percent?: number;
+  first_order_reward_unlocked?: boolean;
+}
 
 /** One percentage-reward reservation or completion in the cycle ledger. */
 export interface LoyaltyReward {

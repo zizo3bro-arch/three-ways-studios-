@@ -91,13 +91,13 @@ test('popup activation is real, idempotent, and first-order 10% applies to the e
   assert.deepEqual([reward.abs_seq, reward.cycle_position, reward.percent, reward.status], [1, 1, '10.00', 'reserved']);
 });
 
-test('the exact 10/5/10/20/50 ladder repeats and only delivered plus paid orders advance it', async (t) => {
+test('the exact 10/15/20/25/30 ladder repeats and only delivered plus paid orders advance it', async (t) => {
   const env = await fixture();
   const { db, asGuest, place, quote, complete } = env;
   t.after(() => db.close());
   const email = 'ladder-cycle@example.test';
   await asGuest('activate_loyalty_membership', { p_email: email });
-  const expected = [10, 5, 10, 20, 50, 10, 5];
+  const expected = [10, 15, 20, 25, 30, 10, 15];
 
   for (let i = 0; i < expected.length; i += 1) {
     const q = await quote(email);
@@ -118,7 +118,7 @@ test('the exact 10/5/10/20/50 ladder repeats and only delivered plus paid orders
   assert.equal((await db.query("select count(*)::int n from loyalty_cycle_rewards where status='redeemed'")).rows[0].n, expected.length);
   const next = await quote(email);
   assert.equal(next.loyalty_order_seq, expected.length + 1);
-  assert.equal(next.loyalty_discount_percent, 10, 'order 8 is position 3 of the next cycle');
+  assert.equal(next.loyalty_discount_percent, 20, 'order 8 is position 3 of the next cycle');
 });
 
 test('unpaid, refused, cancelled, pending and repeated delivery updates never double count', async (t) => {
@@ -151,7 +151,7 @@ test('unpaid, refused, cancelled, pending and repeated delivery updates never do
   assert.equal((await view()).purchase_summary.completed_purchases, 2);
   const next = await quote(email, [{ variant_id: tee, quantity: 1 }], uid);
   assert.equal(next.loyalty_order_seq, 3);
-  assert.equal(next.loyalty_discount_percent, 10);
+  assert.equal(next.loyalty_discount_percent, 20);
 });
 
 test('customers have independent counters and guests cannot consume an auth-linked card', async (t) => {
@@ -171,7 +171,7 @@ test('customers have independent counters and guests cannot consume an auth-link
   await complete(orderA.order_id);
   const nextA = await quote('a-cycle@example.test', [{ variant_id: tee, quantity: 1 }], a);
   const nextB = await quote('b-cycle@example.test', [{ variant_id: tee, quantity: 1 }], b);
-  assert.equal(nextA.loyalty_discount_percent, 5);
+  assert.equal(nextA.loyalty_discount_percent, 15);
   assert.equal(nextB.loyalty_discount_percent, 10);
 });
 
@@ -310,7 +310,7 @@ test('registration and auth email changes keep one card and preserve completed r
   assert.equal(status.completed_orders, 1);
   const next = await quote(newEmail, [{ variant_id: tee, quantity: 1 }], uid);
   assert.equal(next.loyalty_order_seq, 2);
-  assert.equal(next.loyalty_discount_percent, 5);
+  assert.equal(next.loyalty_discount_percent, 15);
   assert.equal((await db.query("select status from loyalty_cycle_rewards where order_id=$1", [order.order_id])).rows[0].status, 'redeemed');
 });
 
@@ -489,4 +489,120 @@ test('015 reapplication preserves new customers, orders and cycle ledger rows', 
   };
   assert.deepEqual(after, before);
   assert.equal((await db.query('select status from loyalty_cycle_rewards where order_id=$1', [saved.order_id])).rows[0].status, 'redeemed');
+});
+
+test('016 installs the approved 10/15/20/25/30 ladder and wraps it at five', async (t) => {
+  const env = await fixture();
+  const { db } = env;
+  t.after(() => db.close());
+  const ladder = (
+    await db.query(
+      `select g as position, public.loyalty_position_percent(g) as percent,
+         public.loyalty_position_type(g) as reward_type,
+         public.loyalty_position_label(g) as label
+       from generate_series(1,10) as g order by g`,
+    )
+  ).rows;
+  assert.deepEqual(ladder.map((row) => Number(row.percent)), [10, 15, 20, 25, 30, 10, 15, 20, 25, 30]);
+  assert.deepEqual(
+    ladder.map((row) => row.reward_type),
+    [
+      'percent_10', 'percent_15', 'percent_20', 'percent_25', 'percent_30',
+      'percent_10', 'percent_15', 'percent_20', 'percent_25', 'percent_30',
+    ],
+  );
+  assert.deepEqual(
+    ladder.map((row) => row.label),
+    [
+      '10% off this order', '15% off this order', '20% off this order',
+      '25% off this order', '30% off this order',
+      '10% off this order', '15% off this order', '20% off this order',
+      '25% off this order', '30% off this order',
+    ],
+  );
+  // The retired interim percentages cannot be produced at any position.
+  assert.equal((await db.query(
+    `select count(*)::int n from generate_series(1,50) as g
+     where public.loyalty_position_percent(g) in (5,50)`,
+  )).rows[0].n, 0);
+  // The read-only console preview follows the same helpers.
+  const preview = await anon(db, (tx) => rpc(tx, 'loyalty_program_preview'));
+  assert.deepEqual(preview.milestones.map((milestone) => Number(milestone.percent)), [10, 15, 20, 25, 30]);
+});
+
+test('016 is a re-runnable ladder-only change that never re-prices saved rewards', async (t) => {
+  const env = await fixture();
+  const { db, asGuest, place, complete } = env;
+  t.after(() => db.close());
+  const email = 'ladder-reapply@example.test';
+  await asGuest('activate_loyalty_membership', { p_email: email });
+  const first = await place(email);
+  assert.equal(first.loyalty_discount_percent, 10);
+  await complete(first.order_id);
+  const second = await place(email);
+  assert.equal(second.loyalty_discount_percent, 15);
+  assert.equal(second.loyalty_discount_amount, 367.5);
+  // Settle the reservation so the third position is genuinely next.
+  await complete(second.order_id);
+  const before = {
+    orders: (await db.query('select count(*)::int n from orders')).rows[0].n,
+    customers: (await db.query('select count(*)::int n from customers')).rows[0].n,
+    rewards: (await db.query('select count(*)::int n from loyalty_cycle_rewards')).rows[0].n,
+    totals: (await db.query('select sum(total_amount)::numeric n from orders')).rows[0].n,
+  };
+  await db.exec(await readFile('supabase/migrations/016_loyalty_discount_ladder.sql', 'utf8'));
+  const after = {
+    orders: (await db.query('select count(*)::int n from orders')).rows[0].n,
+    customers: (await db.query('select count(*)::int n from customers')).rows[0].n,
+    rewards: (await db.query('select count(*)::int n from loyalty_cycle_rewards')).rows[0].n,
+    totals: (await db.query('select sum(total_amount)::numeric n from orders')).rows[0].n,
+  };
+  assert.deepEqual(after, before);
+  const saved = await db.query(
+    'select percent, cycle_position, status from loyalty_cycle_rewards where order_id=$1',
+    [second.order_id],
+  );
+  assert.equal(Number(saved.rows[0].percent), 15);
+  assert.equal(saved.rows[0].cycle_position, 2);
+  // Progress is unchanged and the third position is now 20%.
+  const nextQuote = await asGuest('quote_cod_order', {
+    p_items: [{ variant_id: env.tee, quantity: 1 }],
+    p_email: email,
+    p_promo_code: null,
+  });
+  assert.equal(nextQuote.loyalty_order_seq, 3);
+  assert.equal(nextQuote.loyalty_discount_percent, 20);
+});
+
+test('016 refuses to run before the 015 cycle exists', async (t) => {
+  const db = await studioDb();
+  t.after(() => db.close());
+  await assert.rejects(
+    db.exec(await readFile('supabase/migrations/016_loyalty_discount_ladder.sql', 'utf8')),
+    /Apply 015_loyalty_card_cycle\.sql before 016_loyalty_discount_ladder\.sql\./,
+  );
+  // The migration opens a transaction, so clear the aborted block explicitly.
+  await db.exec('rollback').catch(() => {});
+  assert.equal((await db.query("select to_regclass('public.loyalty_cycle_rewards') as t")).rows[0].t, null);
+});
+
+test('the 016 down migration restores the interim ladder without touching saved receipts', async (t) => {
+  const env = await fixture();
+  const { db, asGuest, place } = env;
+  t.after(() => db.close());
+  const email = 'ladder-rollback@example.test';
+  await asGuest('activate_loyalty_membership', { p_email: email });
+  const saved = await place(email);
+  const total = (await db.query('select total_amount from orders where id=$1', [saved.order_id])).rows[0].total_amount;
+  await db.exec(await readFile('supabase/migrations/016_loyalty_discount_ladder.down.sql', 'utf8'));
+  assert.deepEqual(
+    (await db.query('select public.loyalty_position_percent(g) as p from generate_series(1,5) as g order by g'))
+      .rows.map((row) => Number(row.p)),
+    [10, 5, 10, 20, 50],
+  );
+  assert.equal(
+    (await db.query('select total_amount from orders where id=$1', [saved.order_id])).rows[0].total_amount,
+    total,
+  );
+  assert.equal((await db.query('select count(*)::int n from loyalty_cycle_rewards')).rows[0].n, 1);
 });

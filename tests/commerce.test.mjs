@@ -458,8 +458,8 @@ test('account overview, four tracking stages, purchase history and non-stacking 
   assert.equal(afterFirst.orders[0].is_completed, true);
   assert.equal(afterFirst.loyalty.rewards.length, 1);
 
-  // Positions 2–5 are 5/10/20/50, then position 1 starts again.
-  for (const percent of [5, 10, 20, 50]) {
+  // Positions 2–5 are 15/20/25/30, then position 1 starts again.
+  for (const percent of [15, 20, 25, 30]) {
     const saved = await place('amina@example.test', memberId);
     assert.equal(saved.loyalty_discount_percent, percent);
     await complete(saved.order_id);

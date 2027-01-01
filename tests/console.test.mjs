@@ -352,7 +352,7 @@ test('customer profile for the console: real loyalty snapshot, read-only and sta
   assert.equal(Number(profile.metrics.total_spend), Number(expectedSpend));
   assert.equal(Number(profile.metrics.average_order_value), Number(expectedSpend) / 2);
   assert.equal(profile.loyalty.progress_in_cycle, 2);
-  assert.equal(profile.loyalty.next_reward_type, 'percent_10');
+  assert.equal(profile.loyalty.next_reward_type, 'percent_20');
   assert.equal(profile.loyalty.next_reward_available, true);
   assert.equal(profile.orders.length, 2);
 
@@ -479,6 +479,6 @@ test('every RPC the console and storefront call exists in the database', async (
   assert.equal(preview.rows[0].p.effective_from, null);
   assert.deepEqual(
     preview.rows[0].p.milestones.map((milestone) => milestone.percent),
-    [10, 5, 10, 20, 50]
+    [10, 15, 20, 25, 30]
   );
 });

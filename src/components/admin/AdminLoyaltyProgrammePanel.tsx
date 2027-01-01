@@ -62,7 +62,7 @@ export function AdminLoyaltyProgrammePanel(_props: { onSaved?: () => void }) {
             Loyalty card programme
           </h2>
           <p className="mt-1 max-w-[64ch] text-xs leading-relaxed text-ink-faint">
-            The fixed cycle is 10% / 5% / 10% / 20% / 50% off the whole eligible order. A position
+            The fixed cycle is 10% / 15% / 20% / 25% / 30% off the whole eligible order. A position
             counts only after the order is delivered and its COD payment is confirmed; the cycle then
             repeats. New orders receive percentage discounts only.
           </p>

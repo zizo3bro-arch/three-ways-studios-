@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
+import { LOYALTY_LADDER_STEPS } from '../../lib/loyalty';
 
-export type LoyaltyRewardKind = 'percent_5' | 'percent_10' | 'percent_20' | 'percent_50';
+export type LoyaltyRewardKind =
+  | 'percent_10'
+  | 'percent_15'
+  | 'percent_20'
+  | 'percent_25'
+  | 'percent_30';
 
 export interface LoyaltyCardProps {
   memberName: string;
@@ -24,13 +30,8 @@ const CIRCLES = [
   { cx: 0.88347, cy: 0.21511, w: 0.1385, h: 0.23944 },
 ];
 
-const MILESTONES = [
-  { label: 'Order 1', reward: '10% off' },
-  { label: 'Order 2', reward: '5% off' },
-  { label: 'Order 3', reward: '10% off' },
-  { label: 'Order 4', reward: '20% off' },
-  { label: 'Order 5', reward: '50% off' },
-];
+// Mirrors the server ladder; the database still owns every percentage.
+const MILESTONES = LOYALTY_LADDER_STEPS.map((step) => ({ label: step.label, reward: step.reward }));
 
 function Check({ className }: { className?: string }) {
   return (
