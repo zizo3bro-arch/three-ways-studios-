@@ -1,244 +1,208 @@
-import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
+import { ArrowRight, X } from 'lucide-react';
 import { useCustomerAuth } from '../../context/CustomerAuthContext';
-import { activateLoyaltyMembership } from '../../lib/api';
-import type { LoyaltyActivationResult } from '../../types/database';
+import { useLoyaltyPromo } from '../../context/LoyaltyPromoContext';
 
-const DISMISS_KEY = 'tws_loyalty_popup_dismissed_v1';
-const SEEN_KEY = 'tws_loyalty_popup_seen_v1';
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+/** The invitation is the storefront's opening beat, so it stays on the home
+ *  page only (the existing behaviour). Product, bag, checkout and account
+ *  screens are never covered by it; the announcement bar is what travels with
+ *  the shopper. */
+const INVITATION_ROUTE = '/';
 
-function storageGet(kind: 'local' | 'session', key: string): boolean {
-  try {
-    return Boolean((kind === 'local' ? window.localStorage : window.sessionStorage).getItem(key));
-  } catch {
-    return false;
-  }
-}
-
-function storageSet(kind: 'local' | 'session', key: string): void {
-  try {
-    (kind === 'local' ? window.localStorage : window.sessionStorage).setItem(key, '1');
-  } catch {
-    // Storage can be disabled; the in-memory dismissed state still works.
-  }
-}
-
-function CloseIcon() {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <path d="M5 5 19 19M19 5 5 19" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-    </svg>
-  );
-}
+const CLOSE_DRAG = 64;
+const EXPAND_DRAG = -44;
+const ENTRANCE_DELAY = 1400;
 
 /**
- * The approved Loyalty Card popup. The first screen is deliberately the same
- * artwork-led invitation as the supplied design; SIGN UP NOW reveals only the
- * email activation step. No newsletter or second promotion is created here.
+ * The approved bottom Loyalty Card invitation.
+ *
+ * It slides up from the bottom edge on an ivory sheet, shows the two supplied
+ * card faces together, and sends the shopper to the existing Customer Account
+ * page — the only place an account, and therefore a card, is created. The old
+ * in-popup email form, the order-by-order discount table and the restart
+ * notice are gone; the sheet explains the programme in one line.
+ *
+ * Whether it may appear at all is decided by the persistent membership status,
+ * never by a click: an account with an active card never sees it.
  */
 export function LoyaltyPopup() {
   const location = useLocation();
-  const isHome = location.pathname === '/';
-  const { customer, loading: authLoading, available } = useCustomerAuth();
+  const { loading: authLoading, available } = useCustomerAuth();
+  const { memberActive, checking, popupDismissed, dismissPopup, markPopupSeen } = useLoyaltyPromo();
   const [visible, setVisible] = useState(false);
-  const [step, setStep] = useState<'intro' | 'form' | 'success'>('intro');
-  const [email, setEmail] = useState('');
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<LoyaltyActivationResult | null>(null);
-  const [dismissed, setDismissed] = useState(false);
-  const emailRef = useRef<HTMLInputElement | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [dragging, setDragging] = useState(0);
   const closeRef = useRef<HTMLButtonElement | null>(null);
+  const openedRef = useRef(false);
+  const startRef = useRef<{ y: number; active: boolean }>({ y: 0, active: false });
+  const dragRef = useRef(0);
+  const hiddenHere = location.pathname !== INVITATION_ROUTE;
 
   useEffect(() => {
-    setDismissed(storageGet('local', DISMISS_KEY) || storageGet('session', SEEN_KEY));
-  }, []);
+    setExpanded(false);
+    setDragging(0);
+  }, [location.pathname]);
 
   useEffect(() => {
-    if (authLoading || !available || dismissed || customer || !isHome) {
+    // Reasons to stay away entirely: the destination page, an activated card,
+    // an earlier skip, or an offline studio. None of these is a click state.
+    if (hiddenHere || memberActive || popupDismissed || !available) {
       setVisible(false);
       return;
     }
-    if (storageGet('local', DISMISS_KEY) || storageGet('session', SEEN_KEY)) {
-      setDismissed(true);
-      setVisible(false);
-      return;
-    }
-
-    let timer: number | undefined;
-    const cancelInvitation = () => {
-      if (timer !== undefined) window.clearTimeout(timer);
-    };
-    // Do not interrupt a shopper who is already using the store. The invitation
-    // is deliberately delayed and home-page-only, never a checkout/product modal.
-    window.addEventListener('pointerdown', cancelInvitation, { once: true });
-    window.addEventListener('keydown', cancelInvitation, { once: true });
-    timer = window.setTimeout(() => {
-      setStep('intro');
+    // Never interrupt while the account's card is still being read.
+    if (authLoading || checking) return;
+    // One invitation per browser session; navigation never re-opens it.
+    if (openedRef.current) return;
+    const timer = window.setTimeout(() => {
+      openedRef.current = true;
       setVisible(true);
-      storageSet('session', SEEN_KEY);
-    }, 1200);
-    return () => {
-      if (timer !== undefined) window.clearTimeout(timer);
-      window.removeEventListener('pointerdown', cancelInvitation);
-      window.removeEventListener('keydown', cancelInvitation);
-    };
-  }, [authLoading, available, customer, dismissed, isHome]);
+      markPopupSeen();
+    }, ENTRANCE_DELAY);
+    return () => window.clearTimeout(timer);
+  }, [authLoading, checking, memberActive, popupDismissed, available, hiddenHere, markPopupSeen]);
+
+  const close = useCallback(() => {
+    setVisible(false);
+    dismissPopup();
+  }, [dismissPopup]);
 
   useEffect(() => {
     if (!visible) return;
+    // Never steal focus from a shopper who is already typing somewhere.
+    const active = document.activeElement;
+    if (!active || active === document.body) closeRef.current?.focus({ preventScroll: true });
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') close();
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [visible]);
+  }, [visible, close]);
 
-  useEffect(() => {
-    if (visible && step === 'form') emailRef.current?.focus();
-    if (visible && step === 'intro') closeRef.current?.focus();
-  }, [visible, step]);
+  const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    startRef.current = { y: event.clientY, active: true };
+    dragRef.current = 0;
+    (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
+  };
 
-  function close() {
-    setVisible(false);
-    setDismissed(true);
-    storageSet('local', DISMISS_KEY);
-    storageSet('session', SEEN_KEY);
-  }
+  const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!startRef.current.active) return;
+    const delta = event.clientY - startRef.current.y;
+    dragRef.current = delta;
+    setDragging(delta > 0 ? Math.min(delta, 220) : 0);
+  };
 
-  function onBackdropClick(event: MouseEvent<HTMLDivElement>) {
-    if (event.target === event.currentTarget) close();
-  }
+  const onPointerUp = () => {
+    if (!startRef.current.active) return;
+    startRef.current.active = false;
+    const delta = dragRef.current;
+    dragRef.current = 0;
+    setDragging(0);
+    // Swipe down closes, swipe up expands, a tap on the handle toggles.
+    if (delta >= CLOSE_DRAG) close();
+    else if (delta <= EXPAND_DRAG) setExpanded(true);
+    else if (delta > 0) setExpanded(false);
+  };
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (pending) return;
-    const cleanEmail = email.trim().toLowerCase();
-    setError(null);
-    if (!EMAIL_PATTERN.test(cleanEmail)) {
-      setError('Enter a valid email address.');
-      return;
-    }
-    setPending(true);
-    const response = await activateLoyaltyMembership(cleanEmail);
-    setPending(false);
-    if (!response.ok || !response.result) {
-      setError(response.message || 'Your card could not be activated. Please try again.');
-      return;
-    }
-    setResult(response.result);
-    setStep('success');
-    // A confirmed activation is a persistent dismissal too; it must not pop up
-    // again on the next internal navigation or visit.
-    storageSet('local', DISMISS_KEY);
-    storageSet('session', SEEN_KEY);
-  }
+  const onGrabTap = () => {
+    setExpanded((current) => !current);
+  };
 
   if (!visible) return null;
 
-  const alreadyActive = result?.already_active === true;
-  const firstOrderUnlocked = result?.first_order_reward_unlocked === true;
-  const nextPercent = result?.next_position_percent;
+  const sheetStyle = dragging
+    ? ({ transform: `translate3d(0, ${dragging}px, 0)`, transition: 'none' } as const)
+    : undefined;
 
   return (
-    <div className="loyalty-popup-backdrop" onMouseDown={onBackdropClick} data-testid="loyalty-popup-backdrop">
-      <section
-        className="loyalty-popup"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="loyalty-popup-title"
-        data-testid="loyalty-popup"
+    <section
+      className={['loyalty-sheet', expanded ? 'is-expanded' : '', dragging ? 'is-dragging' : '']
+        .filter(Boolean)
+        .join(' ')}
+      style={sheetStyle}
+      role="dialog"
+      aria-modal="false"
+      aria-labelledby="loyalty-sheet-title"
+      aria-describedby="loyalty-sheet-sub"
+      data-testid="loyalty-popup"
+      data-expanded={expanded ? 'true' : 'false'}
+    >
+      <div
+        className="loyalty-sheet-grab"
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
       >
         <button
-          ref={closeRef}
           type="button"
-          className="loyalty-popup-close"
-          aria-label="Close loyalty program popup"
-          onClick={close}
-        >
-          <CloseIcon />
-        </button>
+          className="loyalty-sheet-handle"
+          aria-label={expanded ? 'Collapse the loyalty invitation' : 'Expand the loyalty invitation'}
+          aria-expanded={expanded}
+          onClick={onGrabTap}
+          data-testid="loyalty-popup-handle"
+        />
+      </div>
 
-        <div className="loyalty-popup-cards" aria-hidden="true">
-          <img
-            className="loyalty-popup-card loyalty-popup-card--script"
-            src="/images/loyalty-card-back.png"
-            alt=""
-            width={1344}
-            height={788}
-            draggable={false}
-          />
-          <img
-            className="loyalty-popup-card loyalty-popup-card--rings"
-            src="/images/loyalty-card-front.png"
-            alt=""
-            width={1343}
-            height={781}
-            draggable={false}
-          />
-        </div>
+      <button
+        ref={closeRef}
+        type="button"
+        className="loyalty-sheet-close"
+        aria-label="Close loyalty program popup"
+        onClick={close}
+      >
+        <X aria-hidden="true" strokeWidth={1.9} />
+      </button>
 
-        <div className="loyalty-popup-content">
-          <h2 id="loyalty-popup-title">Join Our<br />Loyalty Program</h2>
-          <p className="loyalty-popup-offer">
-            <span aria-hidden="true" />
-            <span>Get <strong>10% OFF</strong> on your first order!</span>
-            <span aria-hidden="true" />
-          </p>
+      <div className="loyalty-sheet-art" data-testid="loyalty-popup-cards">
+        <img
+          className="loyalty-sheet-card loyalty-sheet-card--wordmark"
+          src="/images/loyalty-card-front.png"
+          alt="Back of the Three Ways Studios loyalty card: five circles above THREEWAYS"
+          width={1343}
+          height={781}
+          draggable={false}
+          decoding="async"
+        />
+        <img
+          className="loyalty-sheet-card loyalty-sheet-card--artwork"
+          src="/images/loyalty-card-back.png"
+          alt="Front of the Three Ways Studios loyalty card: running animal artwork with the studio signature"
+          width={1344}
+          height={788}
+          draggable={false}
+          decoding="async"
+        />
+      </div>
 
-          {step === 'intro' ? (
-            <button type="button" className="loyalty-popup-signup" onClick={() => setStep('form')}>
-              SIGN UP NOW
-            </button>
-          ) : null}
+      <h2 id="loyalty-sheet-title" className="loyalty-sheet-title">
+        UNLOCK YOUR <span>REWARDS</span>
+      </h2>
+      <p id="loyalty-sheet-sub" className="loyalty-sheet-sub">
+        Join our Loyalty Program and get huge discounts with every order.
+      </p>
 
-          {step === 'form' ? (
-            <form className="loyalty-popup-form" onSubmit={submit} noValidate>
-              <label htmlFor="loyalty-popup-email">Email address</label>
-              <input
-                ref={emailRef}
-                id="loyalty-popup-email"
-                name="email"
-                type="email"
-                inputMode="email"
-                autoComplete="email"
-                required
-                value={email}
-                onChange={(event) => {
-                  setEmail(event.target.value);
-                  setError(null);
-                }}
-                placeholder="you@example.com"
-                aria-describedby={error ? 'loyalty-popup-error' : undefined}
-              />
-              {error ? (
-                <p id="loyalty-popup-error" className="loyalty-popup-message is-error" role="alert">
-                  {error}
-                </p>
-              ) : null}
-              <button type="submit" className="loyalty-popup-signup" disabled={pending}>
-                {pending ? 'ACTIVATING…' : 'ACTIVATE MY CARD'}
-              </button>
-            </form>
-          ) : null}
+      {expanded ? (
+        <p className="loyalty-sheet-more" data-testid="loyalty-popup-expanded">
+          Sign in or create your account and your card is activated there. Every delivered order with
+          confirmed payment moves your card forward, and the discount is applied to the whole order.
+        </p>
+      ) : null}
 
-          {step === 'success' && result ? (
-            <div className="loyalty-popup-success" role="status">
-              <p>
-                {alreadyActive
-                  ? 'This email already has an active Loyalty Card. No duplicate membership or reward was added.'
-                  : firstOrderUnlocked
-                    ? 'Your Loyalty Card is active. 10% off your first order is unlocked.'
-                    : `Your Loyalty Card is active. Your next reward is ${nextPercent ?? 0}% off your next eligible order.`}
-              </p>
-              <button type="button" className="loyalty-popup-signup" onClick={close}>
-                CONTINUE SHOPPING
-              </button>
-            </div>
-          ) : null}
-        </div>
-      </section>
-    </div>
+      <Link
+        to="/account"
+        className="loyalty-sheet-cta"
+        data-testid="loyalty-popup-cta"
+        onClick={() => {
+          // Navigating is not activation: the sheet simply steps aside until the
+          // account page reports a real card.
+          setVisible(false);
+        }}
+      >
+        <span>ACTIVATE YOUR LOYALTY CARD</span>
+        <ArrowRight aria-hidden="true" strokeWidth={2} />
+      </Link>
+    </section>
   );
 }

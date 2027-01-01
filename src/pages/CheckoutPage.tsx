@@ -5,6 +5,7 @@ import { useCart } from '../context/CartContext';
 import { useCustomerAuth } from '../context/CustomerAuthContext';
 import { createCodOrder, isVariantId, quoteCodOrder, subscribeNewsletter } from '../lib/api';
 import { EGYPTIAN_GOVERNORATES, formatEGP } from '../lib/format';
+import { LOYALTY_LADDER_THEN } from '../lib/loyalty';
 import { refreshCatalog } from '../hooks/useCatalog';
 import type { QuoteResponse } from '../types/database';
 
@@ -366,7 +367,7 @@ export function CheckoutPage() {
             ) : (
               <div className="mt-1.5">
                 <p className="text-[0.86rem] leading-relaxed text-ink-soft">
-                  Join the Loyalty Card for 10% off your first order, then 5% / 10% / 20% / 50%.
+                  Join the Loyalty Card for {LOYALTY_LADDER_THEN}
                   You can also subscribe separately for the one-time Email Discount.
                 </p>
                 <button

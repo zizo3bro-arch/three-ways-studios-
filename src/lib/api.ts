@@ -6,6 +6,7 @@ import { supabase } from './supabase';
 import type {
   CustomerAccountOverview,
   LoyaltyActivationResult,
+  LoyaltyMembershipStatus,
   OrderConfirmationData,
   Product,
   QuoteResponse,
@@ -325,8 +326,40 @@ export async function activateLoyaltyMembership(
   }
 }
 
-export async function subscribeNewsletter(email: string) {
-  const normalized = email.trim().toLowerCase();
+/**
+ * Persistent Loyalty Card state for the signed-in account.
+ *
+ * The announcement bar and the invitation popup are driven by this answer: a
+ * real `loyalty_memberships` row hides the activation promotion for good, and a
+ * skipped popup or a local click never hides it. Guests have no account, so the
+ * caller treats `authenticated: false` as "promotion stays visible".
+ */
+export async function fetchLoyaltyMembershipStatus(email?: string | null): Promise<{
+  status: LoyaltyMembershipStatus | null;
+  error: string | null;
+}> {
+  if (!customerClient) return { status: null, error: OFFLINE };
+  const normalized = email?.trim().toLowerCase() ?? '';
+  try {
+    const { data, error } = await customerClient.rpc('get_loyalty_membership_status', {
+      p_email: normalized ? normalized : null,
+    });
+    if (error) throw error;
+    if (!data || typeof data !== 'object' || !('active' in data)) {
+      return { status: null, error: null };
+    }
+    return { status: data as LoyaltyMembershipStatus, error: null };
+  } catch (e) {
+    // A missing membership is not an error: it means "not activated yet".
+    const text = message(e, '');
+    if (/Authentication required|Account not found|different account/i.test(text)) {
+      return { status: null, error: null };
+    }
+    return { status: null, error: message(e, 'Loyalty membership is unavailable.') };
+  }
+}
+
+export async function subscribeNewsletter(email: string) {  const normalized = email.trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized))
     return { ok: false, alreadySubscribed: false, message: 'Enter a valid email address.' };
   if (!supabase)

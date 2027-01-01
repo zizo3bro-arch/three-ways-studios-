@@ -37,6 +37,7 @@ export async function studioDb({ upgrade = false, legacyCheckout = false, cycle 
       '013_console_operations.sql',
       '014_email_notifications.sql',
       '015_loyalty_card_cycle.sql',
+      '016_loyalty_discount_ladder.sql',
     ]) await run(`migrations/${file}`);
   } else if (freshCycle) {
     // Documented new-install path: full_setup already contains the corrected
@@ -47,6 +48,7 @@ export async function studioDb({ upgrade = false, legacyCheckout = false, cycle 
     await run('migrations/008_registered_customers.sql');
     await run('migrations/009_checkout_idempotency.sql');
     await run('migrations/015_loyalty_card_cycle.sql');
+    await run('migrations/016_loyalty_discount_ladder.sql');
   } else {
     if (withUpgrade || legacyCheckout) {
       for (const f of [
@@ -74,7 +76,10 @@ export async function studioDb({ upgrade = false, legacyCheckout = false, cycle 
     // Match the production upgrade order: 014 is already installed before 015.
     // The older suites intentionally verify 011/012 in isolation; only the new
     // acceptance tests opt into the superseding Loyalty Card cycle.
-    if (cycle) await run('migrations/015_loyalty_card_cycle.sql');
+    if (cycle) {
+      await run('migrations/015_loyalty_card_cycle.sql');
+      await run('migrations/016_loyalty_discount_ladder.sql');
+    }
   }
   const catalog = [
     [
