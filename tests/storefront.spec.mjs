@@ -413,12 +413,28 @@ test('checkout gates confirmation, retries verification, and safely recovers a c
   const total = page.locator('.checkout-summary .cart-total dd');
   const summary = page.locator('.checkout-summary .cart-totals');
   await expect(total).toHaveText('EGP 2,525');
-  await expect(confirm).toBeDisabled(); // a server quote is not sufficient without delivery details
+  // The button stays clickable so clicking Checkout validates the fields:
+  // with a server quote but no delivery details it blocks and highlights.
+  const checkoutForm = page.locator('form.checkout-spread');
+  await confirm.click();
+  await expect(checkoutForm).toBeVisible();
+  await expect(page.getByText('Full name is required.')).toBeVisible();
+  await expect(page.locator('input[name="full_name"]')).toHaveClass(/is-invalid/);
+  await expect(page.getByLabel('Full name')).toBeFocused();
+  await expect(page.getByLabel('Full name')).toHaveValue('');
   await fillDelivery(page, buyer);
-  await expect(confirm).toBeEnabled();
+  await expect(page.getByText('Full name is required.')).toHaveCount(0);
   await page.getByLabel('Phone number').fill('123');
-  await expect(confirm).toBeDisabled();
+  await confirm.click();
+  await expect(checkoutForm).toBeVisible();
+  await expect(page.getByText('Please enter a valid phone number.')).toBeVisible();
+  await expect(page.locator('input[name="phone"]')).toHaveClass(/is-invalid/);
+  await expect(page.getByLabel('Phone number')).toBeFocused();
+  // Validation never resets the rest of the customer's entered details.
+  await expect(page.getByLabel('Full name')).toHaveValue('Fixture Buyer');
+  await expect(page.getByLabel('Email address', { exact: true })).toHaveValue(buyer);
   await page.getByLabel('Phone number').fill('+20 101 234 5678');
+  await expect(page.getByText('Please enter a valid phone number.')).toHaveCount(0);
   await expect(confirm).toBeEnabled();
 
   const applyCode = async (code) => {
@@ -427,7 +443,7 @@ test('checkout gates confirmation, retries verification, and safely recovers a c
   };
   await applyCode('DOES-NOT-EXIST');
   await expect(page.getByRole('alert')).toContainText('Invalid or inactive promo code.');
-  await expect(confirm).toBeDisabled();
+  await expect(confirm).toBeEnabled();
   await expect(total).toHaveText('—');
 
   const quote = '**/rpc/quote_cod_order';
@@ -436,7 +452,7 @@ test('checkout gates confirmation, retries verification, and safely recovers a c
   );
   await page.getByRole('button', { name: 'Remove code' }).click();
   await expect(page.getByRole('alert')).toContainText('Could not verify this bag: Inventory unavailable');
-  await expect(confirm).toBeDisabled();
+  await expect(confirm).toBeEnabled();
   await page.unroute(quote);
   await page.getByRole('button', { name: 'Submit email for 10% discount' }).click();
   await expect(total).toHaveText('EGP 2,280');
@@ -446,7 +462,7 @@ test('checkout gates confirmation, retries verification, and safely recovers a c
   await db.query('update product_variants set stock_quantity=0 where id=$1', [variant]);
   await confirm.click();
   await expect(page.getByText(/currently out of stock/)).toBeVisible();
-  await expect(confirm).toBeDisabled();
+  await expect(confirm).toBeEnabled();
   expect((await db.query('select id from orders where customer_email=$1', [buyer])).rows).toHaveLength(0);
   await db.query('update product_variants set stock_quantity=$2 where id=$1', [variant, stock]);
   await page.getByRole('button', { name: 'Retry', exact: true }).click();
@@ -503,7 +519,9 @@ test('errors never replace catalog or quote with invented items, stock or receip
   );
   await page.getByRole('link', { name: 'Proceed to checkout' }).click();
   await expect(page.getByRole('alert')).toContainText('Inventory unavailable');
-  await expect(page.getByRole('button', { name: 'Confirm order', exact: true })).toBeDisabled();
+  // Delivery validation is click-driven; an unavailable server quote is
+  // reported without disabling the button or collapsing the form.
+  await expect(page.getByRole('button', { name: 'Confirm order', exact: true })).toBeEnabled();
   await page.getByRole('link', { name: 'Edit cart', exact: true }).first().click();
   await page.getByRole('button', { name: 'Remove TWS Signature Tee', exact: true }).click();
   await expect(page.getByText('Your bag is empty.')).toBeVisible();

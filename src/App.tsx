@@ -158,35 +158,40 @@ function StorefrontChrome({ children }: { children: React.ReactNode }) {
   return (
     <CustomerAuthProvider>
       <LoyaltyPromoProvider>
-        {/* skip link — real anchor to the first content region */}
-        <a
-          href="#main"
-          className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[95] focus:bg-ink focus:px-5 focus:py-3 focus:text-xs focus:font-bold focus:uppercase focus:tracking-[0.2em] focus:text-[#f7f4ed]"
-        >
-          Skip to content
-        </a>
+        {/* The cart lives inside the customer auth tree so it can price the
+            bag with the signed-in customer's loyalty card exactly as checkout
+            does. Guests simply receive no loyalty discount. */}
+        <CartProvider>
+          {/* skip link - real anchor to the first content region */}
+          <a
+            href="#main"
+            className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[95] focus:bg-ink focus:px-5 focus:py-3 focus:text-xs focus:font-bold focus:uppercase focus:tracking-[0.2em] focus:text-[#f7f4ed]"
+          >
+            Skip to content
+          </a>
 
-        {/* the approved announcement strip sits above the existing masthead */}
-        <LoyaltyAnnouncementBar />
-        <Navbar />
+          {/* the approved announcement strip sits above the existing masthead */}
+          <LoyaltyAnnouncementBar />
+          <Navbar />
 
-        <main className="relative z-10" id="main" tabIndex={-1}>
-          <Suspense fallback={<RouteFallback />}>{children}</Suspense>
-        </main>
+          <main className="relative z-10" id="main" tabIndex={-1}>
+            <Suspense fallback={<RouteFallback />}>{children}</Suspense>
+          </main>
 
-        <SiteFooter />
+          <SiteFooter />
 
-        {/* the shell: bag, search, account, mobile menu, quick view */}
-        <CartDrawer />
-        <SearchOverlay />
-        <AccountPanel />
-        <LoyaltyPopup />
-        <MobileMenu />
-        {quickViewSlug && (
-          <Suspense fallback={null}>
-            <QuickView />
-          </Suspense>
-        )}
+          {/* the shell: bag, search, account, mobile menu, quick view */}
+          <CartDrawer />
+          <SearchOverlay />
+          <AccountPanel />
+          <LoyaltyPopup />
+          <MobileMenu />
+          {quickViewSlug && (
+            <Suspense fallback={null}>
+              <QuickView />
+            </Suspense>
+          )}
+        </CartProvider>
       </LoyaltyPromoProvider>
     </CustomerAuthProvider>
   );
@@ -201,13 +206,11 @@ export default function App() {
     <MotionConfig reducedMotion="user">
       <SiteSettingsProvider>
         <WishlistProvider>
-          <CartProvider>
-            <BrowserRouter>
-              <UIProvider>
-                <AppShell />
-              </UIProvider>
-            </BrowserRouter>
-          </CartProvider>
+          <BrowserRouter>
+            <UIProvider>
+              <AppShell />
+            </UIProvider>
+          </BrowserRouter>
         </WishlistProvider>
       </SiteSettingsProvider>
     </MotionConfig>

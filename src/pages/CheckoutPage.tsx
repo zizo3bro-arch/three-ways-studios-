@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight } from 'lucide-react';
+import { QuoteDiscountLines } from '../components/shop/QuoteDiscountLines';
 import { useCart } from '../context/CartContext';
 import { useCustomerAuth } from '../context/CustomerAuthContext';
 import { createCodOrder, isVariantId, quoteCodOrder, subscribeNewsletter } from '../lib/api';
+import { normalizePhone, validateDeliveryDetails } from '../lib/checkoutValidation';
 import { EGYPTIAN_GOVERNORATES, formatEGP } from '../lib/format';
 import { LOYALTY_LADDER_THEN } from '../lib/loyalty';
 import { refreshCatalog } from '../hooks/useCatalog';
@@ -13,9 +15,15 @@ type QuoteInput = Parameters<typeof quoteCodOrder>[0];
 type CheckedQuote = { input: QuoteInput; quote: QuoteResponse | null; error: string | null };
 type CheckoutAttempt = { bag: string; id: string };
 const CHECKOUT_ATTEMPT_KEY = 'tws_cod_checkout_v1';
-function mobileNumber(raw: string) {
-  return raw.replace(/[\s()-]/g, '').replace(/^(?:\+20|0020|20)(1\d{9})$/, '0$1');
-}
+/** Maps validation field keys to the checkout form's `name` attributes. */
+const FIELD_NAMES: Record<string, string> = {
+  fullName: 'full_name',
+  phone: 'phone',
+  email: 'email',
+  governorate: 'governorate',
+  city: 'city',
+  address: 'address',
+};
 
 export function CheckoutPage() {
   const { items, subtotal, clearCart, syncItemStock } = useCart();
@@ -46,6 +54,15 @@ export function CheckoutPage() {
   const writing = useRef(false);
   const checkoutAttempt = useRef<CheckoutAttempt | null>(null);
   const [notice, setNotice] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+
+  const clearFieldError = (field: string) =>
+    setFieldErrors((prev) => {
+      if (!prev[field]) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
 
   // Only quote inputs enter the key. Syncing a price or stock limit must not
   // start a quote loop; stale responses must never enable the submit button.
@@ -79,7 +96,7 @@ export function CheckoutPage() {
   const quoteError = currentCheck?.error;
   const verifiedQuote = quote?.valid && !quote.promo_error ? quote : null;
   const fullName = fullNameInput.trim();
-  const phone = mobileNumber(phoneInput);
+  const phone = normalizePhone(phoneInput);
   const city = cityInput.trim();
   const address = addressInput.trim();
   const validEmail = /^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i.test(input.email);
@@ -90,7 +107,6 @@ export function CheckoutPage() {
     EGYPTIAN_GOVERNORATES.includes(governorate) &&
     city.length >= 2 &&
     address.length >= 10;
-  const allowed = !empty && !!verifiedQuote && detailsComplete && payment === 'COD';
 
   function retryQuote() {
     setNotice('');
@@ -122,7 +138,36 @@ export function CheckoutPage() {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (writing.current || !allowed || !event.currentTarget.checkValidity()) return;
+    if (writing.current) return;
+
+    // Phase 2: validate every required field on click. If anything is missing
+    // or invalid, prevent submission, keep the checkout section open, scroll to
+    // and focus the first invalid field, and highlight it with an inline error.
+    // Entered information is never cleared or reset.
+    const errors = validateDeliveryDetails({
+      fullName: fullNameInput,
+      phone: phoneInput,
+      email: input.email,
+      governorate,
+      city: cityInput,
+      address: addressInput,
+    });
+    setFieldErrors(errors);
+    const firstField = Object.keys(errors)[0];
+    if (firstField) {
+      const node = event.currentTarget.querySelector<HTMLElement>(
+        `[name="${FIELD_NAMES[firstField]}"]`
+      );
+      if (node) {
+        node.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        const focusable = node as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+        window.setTimeout(() => focusable.focus({ preventScroll: true }), 280);
+      }
+      return;
+    }
+    setFieldErrors({});
+
+    if (!verifiedQuote || payment !== 'COD') return;
     const data = new FormData(event.currentTarget);
     if (data.get('payment_method') !== 'COD') return;
 
@@ -218,7 +263,7 @@ export function CheckoutPage() {
           Edit cart <ArrowRight />
         </Link>
       </header>
-      <form onSubmit={submit} className="checkout-spread">
+      <form onSubmit={submit} className="checkout-spread" noValidate>
         <fieldset disabled={submitting} className="checkout-fields">
           <legend className="section-label">Delivery details</legend>
           <div className="field-grid">
@@ -227,12 +272,21 @@ export function CheckoutPage() {
               <input
                 name="full_name"
                 value={fullNameInput}
-                onChange={(e) => setFullNameInput(e.target.value)}
+                onChange={(e) => {
+                  setFullNameInput(e.target.value);
+                  clearFieldError('fullName');
+                }}
                 autoComplete="name"
                 required
                 minLength={3}
+                className={fieldErrors.fullName ? 'is-invalid' : undefined}
                 placeholder="Recipient’s full name"
               />
+              {fieldErrors.fullName ? (
+                <p className="field-error" role="alert">
+                  {fieldErrors.fullName}
+                </p>
+              ) : null}
             </label>
             <label>
               Phone number
@@ -240,11 +294,20 @@ export function CheckoutPage() {
                 type="tel"
                 name="phone"
                 value={phoneInput}
-                onChange={(e) => setPhoneInput(e.target.value)}
+                onChange={(e) => {
+                  setPhoneInput(e.target.value);
+                  clearFieldError('phone');
+                }}
                 autoComplete="tel"
                 required
+                className={fieldErrors.phone ? 'is-invalid' : undefined}
                 placeholder="01x xxxx xxxx"
               />
+              {fieldErrors.phone ? (
+                <p className="field-error" role="alert">
+                  {fieldErrors.phone}
+                </p>
+              ) : null}
             </label>
             <label className="field-wide">
               Email address
@@ -255,50 +318,84 @@ export function CheckoutPage() {
                 onChange={(e) => {
                   setEmail(e.target.value);
                   setEmailDiscountNote(null);
+                  clearFieldError('email');
                 }}
                 autoComplete="email"
                 required
+                className={fieldErrors.email ? 'is-invalid' : undefined}
                 placeholder="you@example.com"
               />
+              {fieldErrors.email ? (
+                <p className="field-error" role="alert">
+                  {fieldErrors.email}
+                </p>
+              ) : null}
             </label>
             <label>
               Governorate
               <select
                 name="governorate"
                 value={governorate}
-                onChange={(e) => setGovernorate(e.target.value)}
+                onChange={(e) => {
+                  setGovernorate(e.target.value);
+                  clearFieldError('governorate');
+                }}
                 autoComplete="address-level1"
                 required
+                className={fieldErrors.governorate ? 'is-invalid' : undefined}
               >
                 {EGYPTIAN_GOVERNORATES.map((g) => (
                   <option key={g}>{g}</option>
                 ))}
               </select>
+              {fieldErrors.governorate ? (
+                <p className="field-error" role="alert">
+                  {fieldErrors.governorate}
+                </p>
+              ) : null}
             </label>
             <label>
               City / district
               <input
                 name="city"
                 value={cityInput}
-                onChange={(e) => setCityInput(e.target.value)}
+                onChange={(e) => {
+                  setCityInput(e.target.value);
+                  clearFieldError('city');
+                }}
                 autoComplete="address-level2"
                 minLength={2}
                 required
+                className={fieldErrors.city ? 'is-invalid' : undefined}
                 placeholder="City or district"
               />
+              {fieldErrors.city ? (
+                <p className="field-error" role="alert">
+                  {fieldErrors.city}
+                </p>
+              ) : null}
             </label>
             <label className="field-wide">
               Complete address
               <textarea
                 name="address"
                 value={addressInput}
-                onChange={(e) => setAddressInput(e.target.value)}
+                onChange={(e) => {
+                  setAddressInput(e.target.value);
+                  clearFieldError('address');
+                }}
                 autoComplete="street-address"
                 rows={2}
                 required
                 minLength={10}
+                className={fieldErrors.address ? 'is-invalid' : undefined}
                 placeholder="Street, building, floor and apartment"
               />
+              {fieldErrors.address ? (
+                <p className="field-error" role="alert">
+                  {fieldErrors.address}
+                </p>
+              ) : null}
             </label>
             <label className="field-wide">
               Courier notes (optional)
@@ -448,24 +545,7 @@ export function CheckoutPage() {
                     : formatEGP(verifiedQuote.shipping_cost)}
               </dd>
             </div>
-            {Boolean(verifiedQuote?.loyalty_discount_applied && verifiedQuote.loyalty_discount_amount) && (
-              <div>
-                <dt>Loyalty discount ({verifiedQuote!.loyalty_discount_percent ?? 10}%)</dt>
-                <dd>−{formatEGP(verifiedQuote!.loyalty_discount_amount!)}</dd>
-              </div>
-            )}
-            {verifiedQuote?.email_discount_applied && (
-              <div>
-                <dt>Email discount ({verifiedQuote.email_discount_percent}%)</dt>
-                <dd>−{formatEGP(verifiedQuote.email_discount_amount)}</dd>
-              </div>
-            )}
-            {!!verifiedQuote?.promo_discount_amount && (
-              <div>
-                <dt>Promo discount</dt>
-                <dd>−{formatEGP(verifiedQuote.promo_discount_amount)}</dd>
-              </div>
-            )}
+            <QuoteDiscountLines quote={verifiedQuote} />
             <div className="cart-total">
               <dt>Total</dt>
               <dd>{verifiedQuote ? formatEGP(verifiedQuote.final_total) : '—'}</dd>
@@ -498,7 +578,7 @@ export function CheckoutPage() {
               {notice}
             </p>
           )}
-          <button type="submit" className="tws-pill wide-action" disabled={submitting || !allowed}>
+          <button type="submit" className="tws-pill wide-action" disabled={submitting}>
             {submitting ? 'Confirming…' : 'Confirm order'} <ArrowRight />
           </button>
         </div>
