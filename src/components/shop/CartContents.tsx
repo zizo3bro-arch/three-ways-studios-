@@ -4,12 +4,26 @@ import { useCart } from '../../context/CartContext';
 import { useContentBlock } from '../../context/SiteSettingsContext';
 import { formatEGP } from '../../lib/format';
 import { QuantityControl } from './QuantityControl';
+import { QuoteDiscountLines } from './QuoteDiscountLines';
 
 /** The bag drawer and the addressable /cart spread share one cart and all its actions. */
 export function CartContents({ drawer = false }: { drawer?: boolean }) {
-  const { items, updateQuantity, removeItem, subtotal, closeDrawer } = useCart();
+  const { items, updateQuantity, removeItem, subtotal, closeDrawer, loyaltyQuote } = useCart();
   const emptyBag = useContentBlock('cart.empty', 'Your bag is empty.');
   const Title = drawer ? 'h2' : 'h1';
+  // Only trust the server quote while it still describes this exact bag, so a
+  // stale response can never show a discount or total for different contents.
+  const quote =
+    loyaltyQuote?.valid &&
+    !loyaltyQuote.promo_error &&
+    loyaltyQuote.items.length === items.length &&
+    loyaltyQuote.subtotal === subtotal &&
+    loyaltyQuote.items.every((quoted) => {
+      const current = items.find((item) => item.variant_id === quoted.variant_id);
+      return current?.quantity === quoted.quantity;
+    })
+      ? loyaltyQuote
+      : null;
   return (
     <div className="cart-content">
       <div className="cart-heading">
@@ -68,15 +82,22 @@ export function CartContents({ drawer = false }: { drawer?: boolean }) {
           <dl className="cart-totals">
             <div>
               <dt>Subtotal</dt>
-              <dd>{formatEGP(subtotal)}</dd>
+              <dd>{formatEGP(quote?.subtotal ?? subtotal)}</dd>
             </div>
             <div>
               <dt>Shipping</dt>
-              <dd>Calculated at checkout</dd>
+              <dd>
+                {quote?.shipping_cost === undefined
+                  ? 'Calculated at checkout'
+                  : quote.shipping_cost === 0
+                    ? 'Included'
+                    : formatEGP(quote.shipping_cost)}
+              </dd>
             </div>
+            <QuoteDiscountLines quote={quote} />
             <div className="cart-total">
               <dt>Total</dt>
-              <dd>{formatEGP(subtotal)}</dd>
+              <dd>{quote ? formatEGP(quote.final_total) : formatEGP(subtotal)}</dd>
             </div>
           </dl>
           <Link className="tws-pill wide-action" to="/checkout" onClick={closeDrawer}>

@@ -28,9 +28,6 @@ test('frontend: order tracking, fixed loyalty cycle, discount UI, catalog, and p
   const { SiteSettingsProvider } = await vite.ssrLoadModule('/src/context/SiteSettingsContext.tsx');
   const { WishlistProvider } = await vite.ssrLoadModule('/src/context/WishlistContext.tsx');
   const { UIProvider } = await vite.ssrLoadModule('/src/context/UIContext.tsx');
-  const { CustomerAuthProvider: AccountAuthProvider } = await vite.ssrLoadModule(
-    '/src/context/CustomerAuthContext.tsx'
-  );
   const { LoyaltyPromoProvider } = await vite.ssrLoadModule(
     '/src/context/LoyaltyPromoContext.tsx'
   );
@@ -201,19 +198,19 @@ test('frontend: order tracking, fixed loyalty cycle, discount UI, catalog, and p
         WishlistProvider,
         null,
         React.createElement(
-          CartProvider,
-          null,
+          MemoryRouter,
+          { initialEntries: ['/account'] },
           React.createElement(
-            MemoryRouter,
-            { initialEntries: ['/account'] },
+            UIProvider,
+            null,
             React.createElement(
-              UIProvider,
+              CustomerAuthProvider,
               null,
               React.createElement(
-                AccountAuthProvider,
+                LoyaltyPromoProvider,
                 null,
                 React.createElement(
-                  LoyaltyPromoProvider,
+                  CartProvider,
                   null,
                   React.createElement(AccountPage)
                 )
@@ -372,7 +369,11 @@ test('frontend: order tracking, fixed loyalty cycle, discount UI, catalog, and p
           status: 'delivered',
           tracking: resolveTrackingStage('delivered'),
           payment_status: 'confirmed',
-          total_amount: 1400,
+          subtotal: 1400,
+          shipping_cost: 75,
+          loyalty_discount_percent: 0,
+          loyalty_order_in_cycle: null,
+          total_amount: 1475,
           items: [],
           is_completed: true,
           ...overrides,
@@ -381,7 +382,8 @@ test('frontend: order tracking, fixed loyalty cycle, discount UI, catalog, and p
     )
   );
   const legacyOrderHtml = renderOrderCard({
-    loyalty_model: 'legacy', loyalty_order_seq: 5, loyalty_discount_amount: 280,
+    loyalty_model: 'legacy', loyalty_order_seq: 5, loyalty_discount_percent: 20,
+    loyalty_discount_amount: 280, total_amount: 1195,
   });
   assert.match(legacyOrderHtml, /Historical order — not imported into the new card/);
   assert.doesNotMatch(legacyOrderHtml, /Counted toward your loyalty card/);
@@ -391,9 +393,61 @@ test('frontend: order tracking, fixed loyalty cycle, discount UI, catalog, and p
   assert.match(unrewardedOrderHtml, /No card reward attached to this order/);
   assert.doesNotMatch(unrewardedOrderHtml, /Counted toward your loyalty card/);
   const cycleOrderHtml = renderOrderCard({
-    loyalty_model: 'cycle', loyalty_order_seq: 1, loyalty_discount_amount: 140,
+    loyalty_model: 'cycle', loyalty_order_seq: 1, loyalty_order_in_cycle: 1,
+    loyalty_discount_percent: 10, loyalty_discount_amount: 140, total_amount: 1335,
   });
   assert.match(cycleOrderHtml, /Counted toward your loyalty card/);
+  assert.match(cycleOrderHtml, /Subtotal/);
+  assert.match(cycleOrderHtml, /EGP 1,400/);
+  assert.match(cycleOrderHtml, /Loyalty Card reward/);
+  assert.match(cycleOrderHtml, /10% off/);
+  assert.match(cycleOrderHtml, /EGP 140/);
+  assert.match(cycleOrderHtml, /Delivery/);
+  assert.match(cycleOrderHtml, /EGP 75/);
+  assert.match(cycleOrderHtml, /Total paid/);
+  assert.match(cycleOrderHtml, /EGP 1,335/);
+
+  const { QuoteDiscountLines } = await vite.ssrLoadModule('/src/components/shop/QuoteDiscountLines.tsx');
+  const discountHtml = renderToStaticMarkup(
+    React.createElement(
+      'dl',
+      null,
+      React.createElement(QuoteDiscountLines, {
+        quote: {
+          subtotal: 1400,
+          loyalty_discount_applied: true,
+          loyalty_discount_percent: 10,
+          loyalty_discount_amount: 140,
+          loyalty_order_in_cycle: 1,
+          email_discount_amount: 0,
+          promo_discount_amount: 0,
+          final_total: 1335,
+        },
+      })
+    )
+  );
+  assert.match(discountHtml, /Loyalty Card reward/);
+  assert.match(discountHtml, /position 1 of 5/);
+  assert.match(discountHtml, /10% off/);
+  assert.match(discountHtml, /EGP 140/);
+  const guestDiscountHtml = renderToStaticMarkup(
+    React.createElement(
+      'dl',
+      null,
+      React.createElement(QuoteDiscountLines, {
+        quote: {
+          subtotal: 1400,
+          loyalty_discount_applied: false,
+          loyalty_discount_percent: 0,
+          loyalty_discount_amount: 0,
+          email_discount_amount: 0,
+          promo_discount_amount: 0,
+          final_total: 1475,
+        },
+      })
+    )
+  );
+  assert.doesNotMatch(guestDiscountHtml, /Loyalty Card reward/);
 
   // Progress and the next reward come from the server, never a local counter.
   assert.match(accountSource, /loyalty\?\.progress_in_cycle \?\? 0/);

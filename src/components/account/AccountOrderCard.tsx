@@ -1,7 +1,9 @@
 import { Link } from 'react-router-dom';
 import { ArrowRight } from 'lucide-react';
-import type { CustomerOrderHistoryItem } from '../../types/database';
+import { formatEGP } from '../../lib/format';
+import { loyaltyDiscountLine } from '../../lib/loyalty';
 import { resolveTrackingStage } from '../../lib/orderTracking';
+import type { CustomerOrderHistoryItem } from '../../types/database';
 
 const STEPS = ['Accepted', 'Preparing', 'Ready', 'On the way', 'Delivered'];
 
@@ -11,10 +13,6 @@ function formatDate(value: string) {
     month: 'short',
     year: 'numeric',
   });
-}
-
-function formatEGP(value: number) {
-  return `EGP ${value.toLocaleString('en-EG', { maximumFractionDigits: 0 })}`;
 }
 
 /**
@@ -45,6 +43,7 @@ export function AccountOrderCard({
   const refunded = order.payment_status === 'refunded';
   const completionDenied = delivered && paymentConfirmed && order.is_completed === false;
   const reached = delivered ? 5 : cancelled ? Math.min(stage.step, 4) : stage.step;
+  const loyalty = loyaltyDiscountLine(order);
 
   return (
     <li className="ord-card" data-testid="purchase-history-item" data-status={stage.code}>
@@ -94,6 +93,32 @@ export function AccountOrderCard({
           </li>
         ))}
       </ul>
+
+      <dl className="ord-totals">
+        <div>
+          <dt>Subtotal</dt>
+          <dd>{formatEGP(order.subtotal)}</dd>
+        </div>
+        {loyalty ? (
+          <div>
+            <dt>
+              Loyalty Card reward - position {order.loyalty_order_in_cycle ?? 1} of 5 (
+              {loyalty.discountPercent}% off)
+            </dt>
+            <dd>-{formatEGP(loyalty.discountAmount)}</dd>
+          </div>
+        ) : null}
+        {order.shipping_cost !== undefined ? (
+          <div>
+            <dt>Delivery</dt>
+            <dd>{order.shipping_cost === 0 ? 'Free' : formatEGP(order.shipping_cost)}</dd>
+          </div>
+        ) : null}
+        <div className="ord-total-row">
+          <dt>Total paid</dt>
+          <dd>{formatEGP(order.total_amount)}</dd>
+        </div>
+      </dl>
 
       <div className="ord-card-foot">
         <span>

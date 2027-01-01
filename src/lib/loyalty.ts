@@ -48,3 +48,42 @@ export const LOYALTY_LADDER_STEPS: LoyaltyLadderStep[] = LOYALTY_LADDER_PERCENTS
     reward: `${percent}% off`,
   })
 );
+
+/** The four values every surface must show for a loyalty discount, taken
+ * straight from the server's quote or saved order — never recomputed in the
+ * browser. Returns null when no loyalty discount applies (guest, inactive
+ * card, or a reward already reserved for another order), so a surface can
+ * never invent or double-show a discount. */
+export interface LoyaltyDiscountLine {
+  /** Original subtotal before any discount. */
+  subtotal: number;
+  /** The server's loyalty discount percentage (10/15/20/25/30). */
+  discountPercent: number;
+  /** The server's discount amount in EGP. */
+  discountAmount: number;
+  /** The final amount payable after the discount. */
+  finalAmount: number;
+}
+
+export function loyaltyDiscountLine(source: {
+  subtotal: number;
+  loyalty_discount_applied?: boolean;
+  loyalty_discount_percent?: number;
+  loyalty_discount_amount?: number;
+  /** Quotes carry `final_total`; saved orders carry `total_amount`. */
+  final_total?: number;
+  total_amount?: number;
+}): LoyaltyDiscountLine | null {
+  const percent = Math.max(0, Math.round(source.loyalty_discount_percent ?? 0));
+  const amount = Math.max(0, Number(source.loyalty_discount_amount ?? 0));
+  // A quote flags application explicitly; a saved order implies it through a
+  // positive stored discount amount.
+  const applied = source.loyalty_discount_applied ?? amount > 0;
+  if (!applied || percent <= 0 || amount <= 0) return null;
+  return {
+    subtotal: source.subtotal,
+    discountPercent: percent,
+    discountAmount: amount,
+    finalAmount: source.final_total ?? source.total_amount ?? source.subtotal,
+  };
+}

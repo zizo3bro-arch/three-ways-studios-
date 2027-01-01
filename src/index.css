@@ -1728,6 +1728,37 @@ html.tws-has-announcement {
     font-size: 0.72rem;
     font-weight: 600;
   }
+  .ord-totals {
+    margin: 12px 0 0;
+    padding: 10px 0 0;
+    border-top: 1px solid rgb(23 19 15 / 0.1);
+    display: grid;
+    gap: 5px;
+    font-size: 0.74rem;
+  }
+  .ord-totals div {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .ord-totals dt {
+    color: var(--color-ink-soft);
+  }
+  .ord-totals dd {
+    margin: 0;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    color: var(--color-ink);
+  }
+  .ord-totals .ord-total-row dt {
+    color: var(--color-ink);
+    font-weight: 700;
+  }
+  .ord-totals .ord-total-row dd {
+    color: var(--color-crimson-deep);
+    font-weight: 700;
+  }
   .ord-card-foot {
     display: flex;
     flex-wrap: wrap;
@@ -3004,6 +3035,17 @@ html.tws-scroll-locked body {
 .tws-field.is-invalid {
   border-color: var(--color-crimson);
   background: rgb(165 18 27 / 0.04);
+}
+.field-grid :is(input, select, textarea).is-invalid {
+  border-color: var(--color-crimson);
+  background: rgb(165 18 27 / 0.04);
+}
+.field-error {
+  margin-top: 0.5rem;
+  color: var(--color-crimson-deep);
+  font-size: 0.82rem;
+  font-weight: 600;
+  line-height: 1.4;
 }
 .cms-image {
   display: grid;
